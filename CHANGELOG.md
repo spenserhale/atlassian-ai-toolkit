@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-01
+
+### Added
+
+- **`atlassian jira comment add|list|edit|delete`:**
+  - `add` and `edit` take `--body` or `--body-file` (`-` reads stdin), and print the comment's id, created or updated time, and link. `--dry-run` prints the ADF payload; for `add` it makes no request.
+  - `--format plain` skips markdown parsing. A blank line ends a paragraph, a newline is a line break, and characters such as `===`, `#`, `*`, `-`, and `>` stay as typed.
+  - `list` prints the id, author, created time, and a preview. `--json` returns the full objects.
+  - `edit` keeps the role or group a comment is restricted to.
+  - `delete` previews by default and needs `--force`.
+  - Errors: `comment_body_required` and `invalid_comment_id`.
+- **`atlassian jira transition`:**
+  - `--resolution` sets the resolution. A move into a Done status fails with `resolution_required`, and lists the allowed values, when the screen has a resolution and none is given.
+  - `--comment` and `--comment-file` post a comment in the same request, with the same `--format`. A transition without a screen fails with `comment_not_on_screen`, since Jira would drop the comment. If Jira moves the issue but the comment is not on it, the status is `transitioned_with_errors` and the exit code is 1.
+  - After a move, the issue is re-read and its status, resolution, and resolution date are reported, with a warning for a Done status that has no resolution.
+  - `--list`, which is still the default without `--to`. Each screen field now says whether it is required, and a resolution lists its allowed values.
+  - `--dry-run` reports the full payload.
+- MCP tools `jira_list_comments`, `jira_add_comment`, `jira_edit_comment`, and `jira_delete_comment`. `jira_transition_issue` gains `resolution`, `comment`, and `commentFormat`.
+- **The SDK installs into other TypeScript projects**, with no CLI or MCP server. It ships built ESM with type declarations and runs on Bun and Node 20+. Before, it shipped only its source, which Node refuses to load from `node_modules`. See `packages/sdk/README.md`.
+- SDK:
+  - `listJiraComments()`, `getJiraComment()`, `addJiraComment()`, `editJiraComment()`, and `deleteJiraComment()`;
+  - `plainTextToAdf()`, `adfToPlainText()`, `previewJiraComment()`, `buildJiraCommentPayload()`, `buildJiraTransitionPayload()`, `jiraCommentText()`, and `summarizeJiraComment()`;
+  - `getJiraIssue()` takes `fields`.
+- CLI and MCP errors for `resolution_required`, `field_not_on_screen`, and `comment_not_on_screen` carry a `hint` naming the command or tool to use next.
+
+### Changed
+
+- **`jira transition` error codes, which breaks callers that match on the 0.11.0 ones:** `transition_not_available` is now `transition_not_found`, `transition_ambiguous` is now `ambiguous_transition`, and a field off the transition screen fails with `field_not_on_screen` instead of `field_not_settable`. That error names every such field at once.
+- **`jira transition --to`** refuses a name that is one transition's name and another's target status. 0.11.0 picked the transition with the name. An id still settles it.
+- `jira transition` exits 2, not 1, when flags contradict each other or need `--to`.
+
+### Fixed
+
+- A table directly under a list is no longer put inside the list's last item in markdown written to Jira or Confluence. Neither is a block that follows a blank line with a single stray space before it.
+- An error whose reason is only in Jira's field error map now carries it as the message, instead of an empty one.
+
 ## [0.11.0] - 2026-11-23
 
 ### Added
