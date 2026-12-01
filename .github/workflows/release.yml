@@ -96,6 +96,7 @@ jobs:
         run: |
           bun build ./src/bin.ts \
             --compile \
+            --no-compile-autoload-bunfig \
             --minify \
             --target=${{ matrix.target }} \
             --outfile ./dist/${{ matrix.asset }}

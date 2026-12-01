@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun build packages/cli/src/bin.ts --compile --minify --target=${{ matrix.target }} --outfile packages/cli/dist/${{ matrix.asset }}
+      - run: bun build packages/cli/src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=${{ matrix.target }} --outfile packages/cli/dist/${{ matrix.asset }}
       - run: cd packages/cli/dist && shasum -a 256 ${{ matrix.asset }} > ${{ matrix.asset }}.sha256
       - uses: softprops/action-gh-release@v2
         with:
