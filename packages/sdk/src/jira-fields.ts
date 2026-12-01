@@ -72,7 +72,8 @@ function allowedValueLabel(entry: unknown): string | undefined {
   return undefined;
 }
 
-function allowedValueLabels(field: JiraEditMetaField): string[] {
+/** The options a field publishes, as a caller would type them. */
+export function allowedValueLabels(field: JiraEditMetaField): string[] {
   return (field.allowedValues ?? []).map(allowedValueLabel).filter((label): label is string => label !== undefined);
 }
 
@@ -161,16 +162,20 @@ export function coerceJiraFieldValue(fieldId: string, field: JiraEditMetaField, 
   return coerceScalar(fieldId, field, type, raw);
 }
 
+/** The fields a name could mean on a screen: the one with that id, otherwise every one with that display name. */
+export function matchJiraFields(meta: JiraIssueEditMeta, input: string): Array<[string, JiraEditMetaField]> {
+  const direct = meta.fields[input];
+  if (direct !== undefined) return [[input, direct]];
+  const wanted = input.trim().toLowerCase();
+  return Object.entries(meta.fields).filter(([, field]) => field.name?.trim().toLowerCase() === wanted);
+}
+
 /**
  * Resolves a field id or display name against a screen's fields. `subject` names the screen in the
  * error, since the same lookup backs an issue's edit screen and an issue type's create screen.
  */
 export function resolveJiraField(meta: JiraIssueEditMeta, input: string, subject = "this issue"): { fieldId: string; field: JiraEditMetaField } {
-  const direct = meta.fields[input];
-  if (direct !== undefined) return { fieldId: input, field: direct };
-
-  const wanted = input.trim().toLowerCase();
-  const matches = Object.entries(meta.fields).filter(([, field]) => field.name?.trim().toLowerCase() === wanted);
+  const matches = matchJiraFields(meta, input);
   if (matches.length === 1) {
     const [fieldId, field] = matches[0] as [string, JiraEditMetaField];
     return { fieldId, field };

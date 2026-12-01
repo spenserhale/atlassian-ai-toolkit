@@ -114,11 +114,11 @@ function parseInline(input: string): AdfNode[] {
 }
 
 /** ADF rejects an empty text node, so a paragraph with nothing in it carries no content at all. */
-function paragraph(lines: readonly string[]): AdfNode {
+function paragraph(lines: readonly string[], inline: (line: string) => AdfNode[] = parseInline): AdfNode {
   const content: AdfNode[] = [];
   for (const [index, line] of lines.entries()) {
     if (index > 0) content.push({ type: "hardBreak" });
-    content.push(...parseInline(line));
+    content.push(...inline(line));
   }
   return content.length === 0 ? { type: "paragraph", content: [] } : { type: "paragraph", content };
 }
@@ -387,8 +387,30 @@ export function isAdfDocument(value: unknown): value is AdfDocument {
   return typeof value === "object" && value !== null && (value as { type?: unknown }).type === "doc";
 }
 
+/** An empty document still holds a paragraph, since ADF requires at least one block. */
+function adfDocument(content: AdfNode[]): AdfDocument {
+  return { type: "doc", version: 1, content: withBlock(content) };
+}
+
+function splitLines(text: string): string[] {
+  return text.replace(/\r\n?/g, "\n").split("\n");
+}
+
 /** Converts markdown to an ADF document. An empty input still yields a valid empty paragraph. */
 export function markdownToAdf(markdown: string): AdfDocument {
-  const content = parseBlocks(markdown.replace(/\r\n?/g, "\n").split("\n"));
-  return { type: "doc", version: 1, content: content.length > 0 ? content : [{ type: "paragraph", content: [] }] };
+  return adfDocument(parseBlocks(splitLines(markdown)));
+}
+
+/**
+ * Converts text to ADF with no markdown parsing: a blank line ends a paragraph, a single newline is a
+ * hard break, and every other character stays as typed. It is for text whose own markers have to
+ * survive, such as a customer reply fenced in `===` lines.
+ */
+export function plainTextToAdf(text: string): AdfDocument {
+  const blocks: string[][] = [[]];
+  for (const line of splitLines(text)) {
+    if (line.trim().length === 0) blocks.push([]);
+    else blocks[blocks.length - 1]?.push(line);
+  }
+  return adfDocument(blocks.filter((lines) => lines.length > 0).map((lines) => paragraph(lines, (line) => [textNode(line)])));
 }

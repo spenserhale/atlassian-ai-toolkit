@@ -2,7 +2,14 @@ import { basename } from "node:path";
 import { readFile } from "node:fs/promises";
 import type { FastMCP } from "fastmcp";
 import { z } from "zod";
-import { AtlassianClient, AtlassianNotFoundError, JIRA_SPRINT_ISSUE_MOVE_LIMIT, loadConfig, loadCredentials, redactedConfig } from "@atlassian-ai-toolkit/sdk";
+import {
+  AtlassianClient,
+  AtlassianNotFoundError,
+  JIRA_SPRINT_ISSUE_MOVE_LIMIT,
+  loadConfig,
+  loadCredentials,
+  redactedConfig,
+} from "@atlassian-ai-toolkit/sdk";
 import type {
   ConfluenceEditOperation,
   JiraAttachmentUpload,
@@ -24,6 +31,11 @@ async function getClient(): Promise<AtlassianClient> {
 }
 
 const sprintStateSchema = z.enum(["future", "active", "closed"]);
+
+const commentFormatSchema = z
+  .enum(["markdown", "plain"])
+  .default("markdown")
+  .describe("markdown, or plain to parse nothing: a blank line ends a paragraph, a newline is a line break, and characters such as ===, #, *, - and > stay as typed");
 
 function buildMoveInput(args: { issueKeys?: string[]; moveToBacklog?: boolean; moveToSprintId?: number }): MoveJiraSprintIssuesInput | undefined {
   if (args.moveToBacklog && args.moveToSprintId !== undefined) throw new Error("Use only one rollover target: moveToSprintId or moveToBacklog");
@@ -201,7 +213,7 @@ export function registerResourceTools(server: FastMCP) {
   server.addTool({
     name: "jira_list_transitions",
     description:
-      "List the workflow transitions available on a Jira issue from its current status: each transition's id, name, target status, and the fields on its transition screen (requiredFields marks the ones Jira requires). Use before jira_transition_issue to see which moves and screen fields exist.",
+      "List the workflow transitions available on a Jira issue from its current status: each transition's id, name, target status and category, and the fields on its transition screen, with whether each is required and the allowed values of a resolution. Use before jira_transition_issue to see which moves and screen fields exist.",
     parameters: z.object({
       issueIdOrKey: z.string().min(1).describe("Jira issue key or id"),
     }),
@@ -215,17 +227,92 @@ export function registerResourceTools(server: FastMCP) {
   server.addTool({
     name: "jira_transition_issue",
     description:
-      "Move a Jira issue to another status through a workflow transition. `to` takes a transition id, transition name, or target status name (case-insensitive). `fields` fills transition screen fields (for example { \"resolution\": \"Done\" }) with the same id/name resolution and value coercion as jira_edit_issue; only fields on the transition screen can be set. Set dryRun to validate and see the chosen transition and resolved payload without moving the issue. A `to` that matches no available transition fails with the available ones in the error details.",
+      "Move a Jira issue to another status through a workflow transition. `to` takes a transition id, transition name, or target status name (case-insensitive); one that matches nothing, or several, fails with the transitions in the error details. A move into a Done status needs `resolution` when the transition screen takes one, or it fails with resolution_required and the allowed values. `fields` fills other transition screen fields with the same id/name resolution and value coercion as jira_edit_issue; a field that is not on the screen fails with field_not_on_screen, so set it with jira_edit_issue. `comment` is posted in the same request and needs a transition with a screen; otherwise use jira_add_comment. Returns the status, resolution, and resolution date the issue holds afterwards; status transitioned_with_errors means the issue moved but the comment did not stick. Set dryRun to see the chosen transition and the full payload without moving the issue.",
     parameters: z.object({
       issueIdOrKey: z.string().min(1).describe("Jira issue key or id"),
       to: z.string().min(1).describe("Transition id, transition name, or target status name, for example \"Done\""),
-      fields: z.record(z.unknown()).optional().describe("Transition screen field values keyed by field id or display name"),
+      resolution: z.string().optional().describe("Resolution name, for example \"Done\""),
+      fields: z.record(z.unknown()).optional().describe("Other transition screen field values keyed by field id or display name"),
+      comment: z.string().optional().describe("Comment to post with the move"),
+      commentFormat: commentFormatSchema,
       dryRun: z.boolean().default(false).describe("Resolve and validate without moving the issue"),
     }),
     execute: async (args) => {
       const client = await getClient();
-      const result = await client.transitionJiraIssue(args.issueIdOrKey, { to: args.to, fields: args.fields }, { dryRun: args.dryRun });
+      const result = await client.transitionJiraIssue(
+        args.issueIdOrKey,
+        {
+          to: args.to,
+          resolution: args.resolution,
+          fields: args.fields,
+          comment: args.comment === undefined ? undefined : { body: args.comment, format: args.commentFormat },
+        },
+        { dryRun: args.dryRun }
+      );
       return JSON.stringify(result, null, 2);
+    },
+  });
+
+  server.addTool({
+    name: "jira_list_comments",
+    description: "List every comment on a Jira issue, oldest first, as full comment objects (the body is ADF). Use to find a comment id before editing or deleting one.",
+    parameters: z.object({
+      issueIdOrKey: z.string().min(1).describe("Jira issue key or id"),
+    }),
+    execute: async (args) => {
+      const { total, comments } = await (await getClient()).listJiraComments(args.issueIdOrKey);
+      return JSON.stringify({ issue: args.issueIdOrKey, total, comments }, null, 2);
+    },
+  });
+
+  server.addTool({
+    name: "jira_add_comment",
+    description: "Add a comment to a Jira issue. Returns its id, timestamps, and link. Set dryRun to see the ADF payload without sending it. To comment while moving an issue, use jira_transition_issue.",
+    parameters: z.object({
+      issueIdOrKey: z.string().min(1).describe("Jira issue key or id"),
+      body: z.string().describe("Comment text"),
+      format: commentFormatSchema,
+      dryRun: z.boolean().default(false).describe("Return the ADF payload without sending it"),
+    }),
+    execute: async (args) => {
+      const result = await (await getClient()).addJiraComment(args.issueIdOrKey, { body: args.body, format: args.format }, { dryRun: args.dryRun });
+      return JSON.stringify(result, null, 2);
+    },
+  });
+
+  server.addTool({
+    name: "jira_edit_comment",
+    description: "Replace the text of a Jira comment, keeping any role or group it is restricted to. Returns its id, timestamps, and link. Set dryRun to see the ADF payload without sending it.",
+    parameters: z.object({
+      issueIdOrKey: z.string().min(1).describe("Jira issue key or id"),
+      commentId: z.string().min(1).describe("Comment id from jira_list_comments"),
+      body: z.string().describe("New comment text"),
+      format: commentFormatSchema,
+      dryRun: z.boolean().default(false).describe("Return the ADF payload without sending it"),
+    }),
+    execute: async (args) => {
+      const result = await (await getClient()).editJiraComment(args.issueIdOrKey, args.commentId, { body: args.body, format: args.format }, { dryRun: args.dryRun });
+      return JSON.stringify(result, null, 2);
+    },
+  });
+
+  server.addTool({
+    name: "jira_delete_comment",
+    description: "Preview or permanently delete one Jira comment. Deletion requires force true and confirm matching the comment id.",
+    parameters: z.object({
+      issueIdOrKey: z.string().min(1).describe("Jira issue key or id"),
+      commentId: z.string().min(1).describe("Comment id from jira_list_comments"),
+      force: z.boolean().default(false).describe("Must be true to delete"),
+      confirm: z.string().optional().describe("Must match the comment id when force is true"),
+    }),
+    execute: async (args) => {
+      const confirmed = args.force && args.confirm === args.commentId;
+      const result = await (await getClient()).deleteJiraComment(args.issueIdOrKey, args.commentId, { dryRun: !confirmed });
+      if (confirmed) return JSON.stringify(result, null, 2);
+
+      const { issue, comment } = result;
+      const hint = `Call again with force true and confirm "${comment.id}" to permanently delete this comment.`;
+      return JSON.stringify(args.force ? { status: "confirmation_required", issue, comment, hint } : { status: "dry_run", issue, wouldDelete: comment, hint }, null, 2);
     },
   });
 

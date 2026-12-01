@@ -11,8 +11,12 @@ MCP server for Atlassian Cloud, built with [FastMCP](https://github.com/punkpeye
 | `jira_search_issues` | Search issues with JQL (auto-paginated), optional `limit` and `fields`; returns `total` / `isLast` / `startAt` |
 | `jira_create_issue` | Create one issue or a batch, resolved against the project's create screen; markdown description, `dryRun` |
 | `jira_edit_issue` | Set fields on one issue or a batch, coerced from the issue's edit metadata; supports `dryRun` |
-| `jira_list_transitions` | List the transitions available from an issue's current status, with target status and screen fields |
-| `jira_transition_issue` | Move an issue by transition id, name, or target status; fills transition screen `fields`, supports `dryRun` |
+| `jira_list_transitions` | List the transitions available from an issue's current status, with target status, screen fields, and allowed resolutions |
+| `jira_transition_issue` | Move an issue by transition id, name, or target status; takes `resolution`, transition screen `fields`, and a `comment`; returns the resulting status; supports `dryRun` |
+| `jira_list_comments` | List an issue's comments, oldest first, as full objects |
+| `jira_add_comment` | Add a comment from markdown or `plain` text; supports `dryRun` |
+| `jira_edit_comment` | Replace a comment's text, keeping its visibility; supports `dryRun` |
+| `jira_delete_comment` | Preview or permanently delete a comment with `force` + `confirm` |
 | `jira_delete_issue` | Preview or delete a Jira issue with `force` + `confirm` |
 | `jira_get_sprint` | Get a Jira sprint by ID, with an optional story point rollup (`includePoints`) |
 | `jira_list_sprints` | List sprints for a board, optionally filtered by state |

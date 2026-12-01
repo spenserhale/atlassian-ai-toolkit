@@ -23,11 +23,12 @@ export {
   SECRET_CREDENTIAL_KEYS,
 } from "./secrets.js";
 export type { CredentialResource, KeychainReadResult, KeychainStatus, SecretStore } from "./secrets.js";
-export { isAdfDocument, markdownToAdf, unescapeMarkdown } from "./adf.js";
+export { isAdfDocument, markdownToAdf, plainTextToAdf, unescapeMarkdown } from "./adf.js";
 export {
   adfLossyIn,
   adfOutline,
   adfToMarkdown,
+  adfToPlainText,
   containsConfluencePlaceholder,
   findAdfSection,
   formatLossy,
@@ -56,7 +57,13 @@ export {
   planJiraIssueFieldEdits,
   resolveJiraField,
 } from "./jira-fields.js";
-export { jiraTransitionScreen, resolveJiraTransition, summarizeJiraTransition } from "./jira-transitions.js";
+export { buildJiraCommentPayload, jiraCommentText, previewJiraComment, summarizeJiraComment } from "./jira-comments.js";
+export {
+  buildJiraTransitionPayload,
+  jiraTransitionScreen,
+  resolveJiraTransition,
+  summarizeJiraTransition,
+} from "./jira-transitions.js";
 export {
   AtlassianAuthError,
   AtlassianConfigError,
@@ -92,6 +99,17 @@ export type {
   CreateJiraSprintInput,
   JiraApproximateCount,
   JiraAttachment,
+  JiraComment,
+  JiraCommentDeleteResult,
+  JiraCommentFormat,
+  JiraCommentInput,
+  JiraCommentList,
+  JiraCommentPage,
+  JiraCommentPayload,
+  JiraCommentSummary,
+  JiraCommentVisibility,
+  JiraCommentWriteOptions,
+  JiraCommentWriteResult,
   JiraCreateMetaFieldPage,
   JiraCreateMetaIssueType,
   JiraCreateMetaIssueTypePage,
@@ -118,6 +136,8 @@ export type {
   JiraIssueFieldEdits,
   JiraIssueTransitionInput,
   JiraIssueTransitionOptions,
+  JiraIssueTransitionOutcome,
+  JiraIssueTransitionPayload,
   JiraIssueTransitionResult,
   JiraRequiredFieldGap,
   JiraResolvedFieldEdit,
@@ -137,6 +157,7 @@ export type {
   JiraSprintPointsOptions,
   JiraSprintState,
   JiraTransition,
+  JiraTransitionField,
   JiraTransitionList,
   JiraTransitionStatus,
   JiraTransitionSummary,
@@ -158,6 +179,9 @@ export {
   JiraApproximateCountSchema,
   JiraAttachmentListSchema,
   JiraAttachmentSchema,
+  JiraCommentPageSchema,
+  JiraCommentSchema,
+  JiraCommentVisibilitySchema,
   JiraCreateMetaFieldPageSchema,
   JiraCreateMetaFieldSchema,
   JiraCreateMetaIssueTypePageSchema,

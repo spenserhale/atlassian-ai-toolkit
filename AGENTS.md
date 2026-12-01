@@ -44,6 +44,7 @@ Destructive operations require explicit safeguards:
 
 - Jira issue deletion is permanent. CLI commands must preview by default and require `--force --confirm <issue-key-or-id>` for actual deletion.
 - Jira sprint deletion is permanent. CLI commands must preview by default and require `--force --confirm <sprint-id>` for actual deletion.
+- Jira comment deletion is permanent. CLI commands must preview by default and require `--force`. The command names both the issue and the comment id, so it takes no `--confirm`.
 - Confluence page deletion moves to trash by default. Permanent purge must be a separate explicit option and require `--force --confirm <page-id>`.
 - MCP destructive tools must preview by default and require `force: true` plus a matching `confirm` field before calling the SDK delete method.
 

@@ -1,5 +1,8 @@
 # Jira Issue Transition Design
 
+> Changed in 0.12.0 by [Jira Comments And Closing Transitions](2026-12-01-jira-comments-and-closing-transitions-design.md):
+> the error codes, name matching, the resolution check, comments, and the re-read after a move.
+
 ## Problem
 
 The toolkit can create, edit, search, and delete issues, but it cannot move an issue to another

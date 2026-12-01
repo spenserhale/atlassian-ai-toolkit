@@ -11,6 +11,8 @@ import {
   ConfluenceAttachmentUploadResultSchema,
   ConfluencePageSchema,
   JiraAttachmentListSchema,
+  JiraCommentPageSchema,
+  JiraCommentSchema,
   JiraIssueSchema,
   JiraSearchPageSchema,
   JiraSprintIssuePageSchema,
@@ -26,6 +28,7 @@ import {
 } from "./types.js";
 import type {
   AtlassianConfig,
+  AtlassianErrorResponse,
   ConfluenceAttachmentUploadInput,
   JiraCreateMetaIssueType,
   JiraEditMetaField,
@@ -39,6 +42,12 @@ import type {
   ConfluencePage,
   CreateJiraSprintInput,
   JiraAttachment,
+  JiraComment,
+  JiraCommentDeleteResult,
+  JiraCommentInput,
+  JiraCommentList,
+  JiraCommentWriteOptions,
+  JiraCommentWriteResult,
   JiraFieldEdits,
   JiraIssue,
   JiraIssueEditBatchResult,
@@ -91,8 +100,19 @@ import {
   searchHit,
   translateConfluenceCreateError,
 } from "./confluence-support.js";
+import { buildJiraCommentPayload, jiraCommentText, previewJiraComment, summarizeJiraComment } from "./jira-comments.js";
 import { isJiraUserField, listMissingRequiredJiraFields, planJiraIssueFieldEdits, resolveJiraField } from "./jira-fields.js";
-import { jiraTransitionScreen, resolveJiraTransition, summarizeJiraTransition } from "./jira-transitions.js";
+import {
+  buildJiraTransitionPayload,
+  jiraTransitionEdits,
+  jiraTransitionOutcome,
+  jiraTransitionScreen,
+  requireJiraCommentScreen,
+  requireJiraResolution,
+  resolveJiraTransition,
+  summarizeJiraTransition,
+  TRANSITION_OUTCOME_FIELDS,
+} from "./jira-transitions.js";
 import {
   AtlassianAuthError,
   AtlassianError,
@@ -158,6 +178,13 @@ function looksLikeAccountId(value: string): boolean {
   return /^[0-9a-f]{24}$/i.test(value) || /^[a-z0-9]+:[0-9a-f-]{36}$/i.test(value);
 }
 
+/** Jira often leaves `errorMessages` empty and names the problem only in the field error map. */
+function responseMessage(data: AtlassianErrorResponse): string | undefined {
+  const fieldErrors = Object.entries(data.errors ?? {}).map(([field, text]) => `${field}: ${text}`);
+  const candidates = [data.message, data.title, data.errorMessages?.join("; "), fieldErrors.join("; ")];
+  return candidates.find((text) => text !== undefined && text.length > 0);
+}
+
 function jiraFieldErrors(err: unknown): Record<string, string> | undefined {
   if (!(err instanceof AtlassianError) || err.statusCode !== 400) return undefined;
   const details = err.details;
@@ -195,6 +222,13 @@ function translateCreateError(err: unknown, action: "create" | "transition" = "c
     { errors }
   );
 }
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** How far back to look for the comment a move posted, past any an automation rule added after it. */
+const RECENT_COMMENTS = 20;
 
 /** How long cached create metadata stays good. */
 const CREATE_META_TTL_MS = 10 * 60 * 1000;
@@ -293,9 +327,7 @@ export class AtlassianClient {
   private async throwForResponse(res: Response): Promise<never> {
     const raw = await res.json().catch(() => null);
     const parsed = AtlassianErrorResponseSchema.safeParse(raw);
-    const message = parsed.success
-      ? parsed.data.message ?? parsed.data.title ?? parsed.data.errorMessages?.join("; ") ?? `HTTP ${res.status}`
-      : `HTTP ${res.status}`;
+    const message = (parsed.success ? responseMessage(parsed.data) : undefined) ?? `HTTP ${res.status}`;
     const code = parsed.success ? parsed.data.code ?? String(res.status) : "UNKNOWN";
 
     if (res.status === 401 || res.status === 403) throw new AtlassianAuthError(message, res.status);
@@ -307,8 +339,11 @@ export class AtlassianClient {
     throw new AtlassianError(message, code, res.status, raw);
   }
 
-  async getJiraIssue(issueIdOrKey: string): Promise<JiraIssue> {
-    const data = await this.request<unknown>("GET", `/rest/api/3/issue/${encodeURIComponent(issueIdOrKey)}`);
+  /** Gets an issue with every field, or with only the `fields` named. */
+  async getJiraIssue(issueIdOrKey: string, opts: { fields?: readonly string[] } = {}): Promise<JiraIssue> {
+    const data = await this.request<unknown>("GET", `/rest/api/3/issue/${encodeURIComponent(issueIdOrKey)}`, {
+      query: { fields: opts.fields?.join(",") },
+    });
     return JiraIssueSchema.parse(data);
   }
 
@@ -436,42 +471,146 @@ export class AtlassianClient {
   /**
    * Moves an issue through a workflow transition. `to` names the transition by id, name, or target
    * status. Fields resolve against the transition screen with the same id/name resolution and value
-   * coercion as `editJiraIssue`; only screen fields can be set during a move. `dryRun` returns the
-   * chosen transition and resolved payload without moving the issue.
+   * coercion as `editJiraIssue`; only screen fields can be set during a move. A move into a Done
+   * status needs a resolution when the screen takes one, and a `comment` goes in the same request.
+   * Afterwards the issue is re-read, so the result reports the status and resolution Jira holds.
+   * `dryRun` returns the chosen transition and the full payload without moving the issue.
    */
   async transitionJiraIssue(
     issueIdOrKey: string,
     input: JiraIssueTransitionInput,
     opts: JiraIssueTransitionOptions = {}
   ): Promise<JiraIssueTransitionResult> {
-    const transitions = await this.fetchJiraTransitions(issueIdOrKey);
-    const transition = resolveJiraTransition(transitions, input.to, issueIdOrKey);
-    const summary = summarizeJiraTransition(transition);
-    const edits = input.fields ?? {};
+    const comment = input.comment === undefined ? undefined : buildJiraCommentPayload(input.comment).body;
+    const transition = resolveJiraTransition(await this.fetchJiraTransitions(issueIdOrKey), input.to, issueIdOrKey);
+    const edits = jiraTransitionEdits(transition, input, issueIdOrKey);
+    if (comment !== undefined) requireJiraCommentScreen(transition, issueIdOrKey);
 
-    let plan: { fields: Record<string, unknown>; resolved: JiraIssueTransitionResult["resolved"] } = { fields: {}, resolved: [] };
+    let plan: Pick<JiraIssueTransitionResult, "fields" | "resolved"> = { fields: {}, resolved: [] };
     if (Object.keys(edits).length > 0) {
       const screen = jiraTransitionScreen(transition);
-      if (Object.keys(screen.fields).length === 0) {
-        throw new AtlassianFieldError(
-          `The "${transition.name}" transition has no screen, so no fields can be set during it; edit the issue first, then transition it`,
-          "field_not_settable",
-          { fields: Object.keys(edits), transition: { id: transition.id, name: transition.name }, settableFields: [] }
-        );
-      }
       plan = planJiraIssueFieldEdits(screen, await this.resolveUserFieldValues(screen, edits), `the "${transition.name}" transition screen`);
     }
+    requireJiraResolution(transition, plan.fields, issueIdOrKey);
 
-    if (opts.dryRun === true) return { key: issueIdOrKey, status: "dry_run", transition: summary, ...plan };
+    const payload = buildJiraTransitionPayload(transition.id, { fields: plan.fields, comment });
+    const base = { key: issueIdOrKey, transition: summarizeJiraTransition(transition), ...plan };
+    if (opts.dryRun === true) return { ...base, status: "dry_run", payload };
 
     try {
-      await this.request<void>("POST", `/rest/api/3/issue/${encodeURIComponent(issueIdOrKey)}/transitions`, {
-        body: { transition: { id: transition.id }, ...(Object.keys(plan.fields).length > 0 ? { fields: plan.fields } : {}) },
-      });
+      await this.request<void>("POST", `/rest/api/3/issue/${encodeURIComponent(issueIdOrKey)}/transitions`, { body: payload });
     } catch (err) {
       throw translateCreateError(err, "transition");
     }
-    return { key: issueIdOrKey, status: "transitioned", transition: summary, ...plan };
+    return { ...base, ...(await this.confirmTransition(issueIdOrKey, comment)) };
+  }
+
+  /**
+   * Reads back what a move did. The move has gone through by now, so a read that fails is a warning,
+   * not an error that would invite a retry. A comment Jira did not keep is an error in the result,
+   * since Jira reports the move as a plain success either way.
+   */
+  private async confirmTransition(
+    issueIdOrKey: string,
+    comment: AdfDocument | undefined
+  ): Promise<Pick<JiraIssueTransitionResult, "status" | "issue" | "comment" | "commentError" | "warnings">> {
+    const [issue, posted] = await Promise.allSettled([
+      this.getJiraIssue(issueIdOrKey, { fields: TRANSITION_OUTCOME_FIELDS }),
+      comment === undefined ? undefined : this.findRecentComment(issueIdOrKey, comment),
+    ]);
+
+    const warnings: string[] = [];
+    const outcome = issue.status === "fulfilled" ? jiraTransitionOutcome(issue.value) : undefined;
+    if (issue.status === "rejected") {
+      warnings.push(`The issue moved but could not be re-read (${errorMessage(issue.reason)})`);
+    } else if (outcome?.resolution === null && isDoneIssue(issue.value)) {
+      warnings.push(`${issueIdOrKey} is now "${outcome.status}", a Done status, with no resolution`);
+    }
+    if (posted.status === "rejected") {
+      warnings.push(`The comment could not be confirmed (${errorMessage(posted.reason)})`);
+    }
+    const found = posted.status === "fulfilled" ? posted.value : undefined;
+    const isMissing = comment !== undefined && posted.status === "fulfilled" && found === undefined;
+
+    return {
+      status: isMissing ? "transitioned_with_errors" : "transitioned",
+      ...(outcome !== undefined ? { issue: outcome } : {}),
+      ...(found !== undefined ? { comment: { id: found.id, created: found.created, url: this.commentUrl(issueIdOrKey, found.id) } } : {}),
+      ...(isMissing ? { commentError: "The issue moved, but the comment sent with it is not among its newest comments" } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
+  }
+
+  /** The newest comment with this text. A transition answers 204 with no body, so its comment has to be looked up. */
+  private async findRecentComment(issueIdOrKey: string, body: AdfDocument): Promise<JiraComment | undefined> {
+    const text = jiraCommentText(body);
+    const data = await this.request<unknown>("GET", this.commentPath(issueIdOrKey), { query: { orderBy: "-created", maxResults: RECENT_COMMENTS } });
+    return JiraCommentPageSchema.parse(data).comments.find((comment) => jiraCommentText(comment.body) === text);
+  }
+
+  private commentPath(issueIdOrKey: string, commentId?: string): string {
+    const path = `/rest/api/3/issue/${encodeURIComponent(requireNonEmpty(issueIdOrKey, "issueIdOrKey"))}/comment`;
+    if (commentId === undefined) return path;
+    // Anything but a number, such as `..`, could point a write at another resource.
+    if (!/^\d+$/.test(commentId)) {
+      throw new AtlassianFieldError(`"${commentId}" is not a comment id; a comment id is a number`, "invalid_comment_id", { commentId });
+    }
+    return `${path}/${commentId}`;
+  }
+
+  private commentUrl(issueIdOrKey: string, commentId: string): string {
+    const url = new URL(this.browseUrl(issueIdOrKey));
+    url.searchParams.set("focusedCommentId", commentId);
+    return url.toString();
+  }
+
+  /** Reads only what a write reports, since failing on the rest after Jira took the write would invite a duplicate. */
+  private writtenComment(issueIdOrKey: string, data: unknown): Pick<JiraCommentWriteResult, "id" | "created" | "updated" | "url"> {
+    const { id, created, updated } = JiraCommentSchema.pick({ id: true, created: true, updated: true }).parse(data);
+    return { id, created, updated, url: this.commentUrl(issueIdOrKey, id) };
+  }
+
+  /** Every comment on an issue the caller may see, oldest first. */
+  async listJiraComments(issueIdOrKey: string): Promise<JiraCommentList> {
+    const path = this.commentPath(issueIdOrKey);
+    const maxResults = 100;
+    const comments: JiraComment[] = [];
+    for (;;) {
+      const data = await this.request<unknown>("GET", path, { query: { startAt: comments.length, maxResults, orderBy: "created" } });
+      const page = JiraCommentPageSchema.parse(data);
+      comments.push(...page.comments);
+      const isLast = page.total === undefined ? page.comments.length < maxResults : comments.length >= page.total;
+      // An empty page ends the walk even when `total` counts comments this caller is not shown.
+      if (isLast || page.comments.length === 0) break;
+    }
+    return { total: comments.length, comments };
+  }
+
+  async getJiraComment(issueIdOrKey: string, commentId: string): Promise<JiraComment> {
+    return JiraCommentSchema.parse(await this.request<unknown>("GET", this.commentPath(issueIdOrKey, commentId)));
+  }
+
+  /** Adds a comment. A `dryRun` makes no request: the payload depends only on the input. */
+  async addJiraComment(issueIdOrKey: string, input: JiraCommentInput, opts: JiraCommentWriteOptions = {}): Promise<JiraCommentWriteResult> {
+    if (opts.dryRun === true) return previewJiraComment(issueIdOrKey, input);
+    const data = await this.request<unknown>("POST", this.commentPath(issueIdOrKey), { body: buildJiraCommentPayload(input) });
+    return { issue: issueIdOrKey, status: "created", ...this.writtenComment(issueIdOrKey, data) };
+  }
+
+  /** Replaces a comment's text, keeping who can see it. A `dryRun` reads the comment but writes nothing. */
+  async editJiraComment(issueIdOrKey: string, commentId: string, input: JiraCommentInput, opts: JiraCommentWriteOptions = {}): Promise<JiraCommentWriteResult> {
+    const payload = buildJiraCommentPayload(input, await this.getJiraComment(issueIdOrKey, commentId));
+    if (opts.dryRun === true) return { issue: issueIdOrKey, status: "dry_run", id: commentId, payload };
+    const data = await this.request<unknown>("PUT", this.commentPath(issueIdOrKey, commentId), { body: payload });
+    return { issue: issueIdOrKey, status: "updated", ...this.writtenComment(issueIdOrKey, data) };
+  }
+
+  /** Permanently deletes a comment, after reading it so the result says what went. A `dryRun` only reads it. */
+  async deleteJiraComment(issueIdOrKey: string, commentId: string, opts: JiraCommentWriteOptions = {}): Promise<JiraCommentDeleteResult> {
+    const comment = summarizeJiraComment(await this.getJiraComment(issueIdOrKey, commentId));
+    if (opts.dryRun === true) return { issue: issueIdOrKey, status: "dry_run", comment };
+    await this.request<void>("DELETE", this.commentPath(issueIdOrKey, commentId));
+    return { issue: issueIdOrKey, status: "deleted", comment };
   }
 
   /** Project key or id for a project-scoped call, falling back to the configured default. */

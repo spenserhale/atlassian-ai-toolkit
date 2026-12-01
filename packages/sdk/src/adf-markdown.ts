@@ -487,6 +487,51 @@ export function containsConfluencePlaceholder(markdown: string): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Plain text
+
+/** Nodes holding inline content, whose text runs together. Any other node's children are blocks. */
+const INLINE_PARENTS = new Set(["paragraph", "heading", "codeBlock", "taskItem", "decisionItem", "caption"]);
+
+function visibleText(node: AdfNode): string {
+  const a = attrs(node);
+  switch (node.type) {
+    case "text":
+      return str(node.text);
+    case "hardBreak":
+      return "\n";
+    case "mention":
+    case "emoji":
+    case "status":
+      return str(a.text) || str(a.shortName) || str(a.id);
+    case "date":
+      return isoDate(a.timestamp);
+    case "inlineCard":
+    case "blockCard":
+    case "embedCard":
+      return str(a.url);
+    case "media":
+    case "mediaInline":
+      return `[${mediaName(node) || "attachment"}]`;
+    default: {
+      const parts = children(node).map(visibleText);
+      return INLINE_PARENTS.has(node.type) ? parts.join("") : joinBlocks(parts);
+    }
+  }
+}
+
+function joinBlocks(parts: readonly string[]): string {
+  return parts.filter((part) => part.length > 0).join("\n");
+}
+
+/**
+ * The text a reader sees, one block per line, with formatting dropped and nothing escaped. For
+ * previews and comparisons; `adfToMarkdown` is the reader to use when the text is to be written back.
+ */
+export function adfToPlainText(input: AdfDocument | readonly AdfNode[]): string {
+  return joinBlocks(nodesOf(input).map(visibleText));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Sections
 
 export interface AdfSection {

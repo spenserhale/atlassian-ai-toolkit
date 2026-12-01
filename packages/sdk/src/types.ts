@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AdfDocument } from "./adf.js";
 
 export const AtlassianConfigSchema = z.object({
   siteUrl: z.string().url("ATLASSIAN_SITE_URL must be a URL"),
@@ -559,14 +560,21 @@ export const JiraTransitionListSchema = z.object({
 
 export type JiraTransitionList = z.infer<typeof JiraTransitionListSchema>;
 
+export interface JiraTransitionField extends JiraSettableField {
+  readonly required: boolean;
+  /** Listed for the resolution field only; other fields can publish hundreds. */
+  readonly allowedValues?: readonly string[];
+}
+
 /** A transition as reported back to callers: enough to choose one and see what its screen takes. */
 export interface JiraTransitionSummary {
   readonly id: string;
   readonly name: string;
   readonly to: { readonly id?: string; readonly name: string; readonly category?: string };
+  /** False when the move takes no fields and no comment. */
   readonly hasScreen: boolean;
   /** Fields on the transition screen; only these can be set during the move. */
-  readonly fields: readonly JiraSettableField[];
+  readonly fields: readonly JiraTransitionField[];
   /** Screen fields Jira marks required. Some may already hold a value on the issue. */
   readonly requiredFields: readonly JiraSettableField[];
 }
@@ -574,8 +582,12 @@ export interface JiraTransitionSummary {
 export interface JiraIssueTransitionInput {
   /** Transition id, transition name, or target status name; names match case-insensitively. */
   readonly to: string;
+  /** Resolution name. Required to move into a Done status when the transition screen takes one. */
+  readonly resolution?: string;
   /** Transition screen field values keyed by field id or display name. */
   readonly fields?: JiraFieldEdits;
+  /** Comment to post in the same request. Needs a transition with a screen. */
+  readonly comment?: JiraCommentInput;
 }
 
 export interface JiraIssueTransitionOptions {
@@ -583,10 +595,125 @@ export interface JiraIssueTransitionOptions {
   readonly dryRun?: boolean;
 }
 
+/** The transition request body. */
+export interface JiraIssueTransitionPayload {
+  readonly transition: { readonly id: string };
+  readonly fields?: Readonly<Record<string, unknown>>;
+  readonly update?: { readonly comment: ReadonlyArray<{ readonly add: { readonly body: AdfDocument } }> };
+}
+
+/** The issue as Jira reports it after a move. */
+export interface JiraIssueTransitionOutcome {
+  readonly status?: string;
+  readonly statusCategory?: string;
+  /** Null when the issue is unresolved. */
+  readonly resolution: string | null;
+  readonly resolutionDate: string | null;
+}
+
 export interface JiraIssueTransitionResult extends JiraIssueEditPlan {
   readonly key: string;
-  readonly status: "transitioned" | "dry_run";
+  /** `transitioned_with_errors` means the issue moved but the comment sent with it is not on the issue. */
+  readonly status: "transitioned" | "transitioned_with_errors" | "dry_run";
   readonly transition: JiraTransitionSummary;
+  /** What would be sent; only on a dry run. */
+  readonly payload?: JiraIssueTransitionPayload;
+  /** Re-read after the move. Absent on a dry run, or when the re-read failed and `warnings` says so. */
+  readonly issue?: JiraIssueTransitionOutcome;
+  /** The comment sent with the move, once found on the issue. */
+  readonly comment?: { readonly id: string; readonly created?: string; readonly url: string };
+  readonly commentError?: string;
+  /** What could not be confirmed, or looks wrong, after the move. The move itself went through. */
+  readonly warnings?: readonly string[];
+}
+
+/** The group or role a comment is restricted to. */
+export const JiraCommentVisibilitySchema = z.object({
+  type: z.string().optional(),
+  value: z.string().optional(),
+  identifier: z.string().nullish(),
+}).passthrough();
+
+export type JiraCommentVisibility = z.infer<typeof JiraCommentVisibilitySchema>;
+
+export const JiraCommentSchema = z.object({
+  id: z.string(),
+  self: z.string().optional(),
+  author: z.object({ accountId: z.string().optional(), displayName: z.string().optional() }).passthrough().nullish(),
+  /** An ADF document. */
+  body: z.unknown(),
+  created: z.string().optional(),
+  updated: z.string().optional(),
+  visibility: JiraCommentVisibilitySchema.nullish(),
+  /** The comment this one replies to. */
+  parentId: z.union([z.string(), z.number()]).nullish(),
+}).passthrough();
+
+export type JiraComment = z.infer<typeof JiraCommentSchema>;
+
+export const JiraCommentPageSchema = z.object({
+  startAt: z.number().optional(),
+  maxResults: z.number().optional(),
+  total: z.number().optional(),
+  comments: z.array(JiraCommentSchema).default([]),
+}).passthrough();
+
+export type JiraCommentPage = z.infer<typeof JiraCommentPageSchema>;
+
+export interface JiraCommentList {
+  readonly total: number;
+  readonly comments: readonly JiraComment[];
+}
+
+/** `plain` skips markdown parsing, so every character stays as typed. */
+export type JiraCommentFormat = "markdown" | "plain";
+
+export interface JiraCommentInput {
+  readonly body: string;
+  /** Defaults to markdown. */
+  readonly format?: JiraCommentFormat;
+}
+
+/** The request body of a comment write. */
+export interface JiraCommentPayload {
+  readonly body: AdfDocument;
+  readonly visibility?: JiraCommentVisibility;
+}
+
+export interface JiraCommentWriteOptions {
+  /** Report what would be sent or deleted without doing it. */
+  readonly dryRun?: boolean;
+}
+
+export interface JiraCommentWriteResult {
+  /** The issue key or id the caller passed. */
+  readonly issue: string;
+  readonly status: "created" | "updated" | "dry_run";
+  /** Absent on an add dry run, which has no comment yet. */
+  readonly id?: string;
+  readonly created?: string;
+  readonly updated?: string;
+  /** Opens the issue at this comment. */
+  readonly url?: string;
+  /** What would be sent; only on a dry run. */
+  readonly payload?: JiraCommentPayload;
+}
+
+export interface JiraCommentDeleteResult {
+  /** The issue key or id the caller passed. */
+  readonly issue: string;
+  readonly status: "deleted" | "dry_run";
+  /** The comment that was, or would be, deleted. */
+  readonly comment: JiraCommentSummary;
+}
+
+/** A comment as listed to a person: enough to pick one by. */
+export interface JiraCommentSummary {
+  readonly id: string;
+  readonly author: string;
+  readonly created?: string;
+  /** The start of the visible text, on one line. */
+  readonly preview: string;
 }
 
 export const JiraCreateMetaIssueTypeSchema = z.object({

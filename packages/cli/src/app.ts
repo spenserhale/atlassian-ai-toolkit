@@ -1,6 +1,7 @@
 import { buildApplication, buildRouteMap } from "@stricli/core";
 import { confluenceAttachmentRoutes } from "./commands/confluence-attachment.js";
 import { jiraAttachCommand } from "./commands/jira-attach.js";
+import { jiraCommentRoutes } from "./commands/jira-comment.js";
 import { jiraCreateCommand } from "./commands/jira-create.js";
 import { confluenceDeleteCommand } from "./commands/confluence-delete.js";
 import { confluenceCreateCommand } from "./commands/confluence-create.js";
@@ -22,6 +23,7 @@ const jiraRoutes = buildRouteMap({
   routes: {
     get: jiraGetCommand,
     attach: jiraAttachCommand,
+    comment: jiraCommentRoutes,
     create: jiraCreateCommand,
     delete: jiraDeleteCommand,
     edit: jiraEditCommand,

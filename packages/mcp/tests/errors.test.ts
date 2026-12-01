@@ -5,10 +5,19 @@ import { toToolError, withStructuredErrors } from "../src/errors.js";
 
 describe("toToolError", () => {
   it("keeps the SDK error code and details as UserError extras", () => {
-    const err = toToolError(new AtlassianFieldError("No transition matches", "transition_not_available", { available: ["Done"] }));
+    const err = toToolError(new AtlassianFieldError("No transition matches", "transition_not_found", { available: ["Done"] }));
     expect(err).toBeInstanceOf(UserError);
     expect((err as UserError).message).toBe("No transition matches");
-    expect((err as UserError).extras).toEqual({ status: "error", code: "transition_not_available", details: { available: ["Done"] } });
+    expect((err as UserError).extras).toEqual({ status: "error", code: "transition_not_found", details: { available: ["Done"] } });
+  });
+
+  it("adds which tool to call next, since the SDK's own messages name none", () => {
+    const hintFor = (code: string) => (toToolError(new AtlassianFieldError("x", code, { issue: "DMP-1" })) as UserError).extras?.hint;
+
+    expect(hintFor("resolution_required")).toBe("Call again with resolution set to one of the allowed values.");
+    expect(hintFor("field_not_on_screen")).toBe("Set those fields with jira_edit_issue instead.");
+    expect(hintFor("comment_not_on_screen")).toBe("Move the issue without a comment, then use jira_add_comment.");
+    expect(hintFor("version_conflict")).toBeUndefined();
   });
 
   it("passes other errors through unchanged", () => {

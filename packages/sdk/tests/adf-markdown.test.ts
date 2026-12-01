@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type AdfNode, markdownToAdf } from "../src/adf.js";
-import { adfOutline, adfToMarkdown, containsConfluencePlaceholder, findAdfSection, listAdfSections } from "../src/adf-markdown.js";
+import { adfOutline, adfToMarkdown, adfToPlainText, containsConfluencePlaceholder, findAdfSection, listAdfSections } from "../src/adf-markdown.js";
 import { AtlassianFieldError } from "../src/errors.js";
 
 /** Drops generated ids, which a write mints fresh and a comparison should ignore. */
@@ -259,5 +259,49 @@ describe("sections, selectors, and outline", () => {
     const outline = adfOutline(page);
     expect(outline.intro).toBe("intro".length);
     expect(outline.sections.find((section) => section.selector === "Usage > Install")?.chars).toBe("## Install\n\ninstall b".length);
+  });
+});
+
+describe("adfToPlainText", () => {
+  it("puts each block on its own line, with no formatting or escapes", () => {
+    const source = doc(
+      h(2, "Fix *live*"),
+      p(t("Use "), t("bold", { type: "strong" }), t(" and _this_"), { type: "hardBreak" }, t("second line")),
+      { type: "bulletList", content: [{ type: "listItem", content: [p(t("one")), { type: "bulletList", content: [{ type: "listItem", content: [p(t("nested"))] }] }] }, { type: "listItem", content: [p(t("two"))] }] },
+      { type: "codeBlock", content: [t("const a = 1;\nconst b = 2;")] },
+      { type: "rule" },
+      p()
+    );
+
+    expect(adfToPlainText(source)).toBe("Fix *live*\nUse bold and _this_\nsecond line\none\nnested\ntwo\nconst a = 1;\nconst b = 2;");
+  });
+
+  it("shows the visible text of inline nodes", () => {
+    const source = doc(
+      p(
+        { type: "mention", attrs: { id: "abc", text: "@Ada" } },
+        t(" "),
+        { type: "emoji", attrs: { shortName: ":tada:", text: "\u{1F389}" } },
+        t(" "),
+        { type: "date", attrs: { timestamp: "1796083200000" } },
+        t(" "),
+        { type: "status", attrs: { text: "DONE" } },
+        t(" "),
+        { type: "inlineCard", attrs: { url: "https://example.dev/x" } }
+      ),
+      { type: "mediaSingle", content: [{ type: "media", attrs: { alt: "shot.png" } }] },
+      { type: "mediaGroup", content: [{ type: "media", attrs: { id: "1" } }] }
+    );
+
+    expect(adfToPlainText(source)).toBe("@Ada \u{1F389} 2026-12-01 DONE https://example.dev/x\n[shot.png]\n[attachment]");
+  });
+
+  it("puts table cells and task items on their own lines", () => {
+    expect(adfToPlainText(markdownToAdf("| A | B |\n|---|---|\n| 1 | 2 |\n\n- [ ] todo\n- [x] done"))).toBe("A\nB\n1\n2\ntodo\ndone");
+  });
+
+  it("takes a list of blocks, and gives empty text for an empty document", () => {
+    expect(adfToPlainText([p(t("a")), p(t("b"))])).toBe("a\nb");
+    expect(adfToPlainText(doc())).toBe("");
   });
 });

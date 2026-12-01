@@ -182,39 +182,107 @@ comes back with the issue's settable fields in the error details:
 Editing is reversible from the issue history, so no `--force --confirm` gate applies; `--dry-run`
 validates the payload against the edit screen without sending it.
 
+## Commenting On Issues
+
+```sh
+# Preview the ADF a comment would send; makes no request, so it needs no credentials
+atlassian jira comment add DMP-2431 --body-file reply.txt --format plain --dry-run --json
+
+# Post it
+atlassian jira comment add DMP-2431 --body "Shipped in **v2.1**."
+# status: created
+# issue: DMP-2431
+# comment: 10001
+# created: 2026-12-01T08:00:00.000-0800
+# url: https://your-site.atlassian.net/browse/DMP-2431?focusedCommentId=10001
+
+# id, author, created, and a preview per comment; --json returns the full objects
+atlassian jira comment list DMP-2431
+
+atlassian jira comment edit DMP-2431 10001 --body-file reply.txt --format plain
+```
+
+`--format markdown` (the default) uses the converter behind `jira create --description`.
+`--format plain` parses nothing. Each block separated by a blank line becomes a paragraph, each single
+newline inside a block becomes a line break, and characters like `===`, `#`, `*`, `-`, and `>` stay as
+typed. Use it for text whose own markers have to survive, such as a customer reply fenced in `===`
+lines. `--body-file -` reads stdin.
+
+An edit keeps the role or group a comment is restricted to. `comment delete` is under
+[Destructive Actions](#destructive-actions).
+
+| `code` | when |
+|--------|------|
+| `comment_body_required` | the text is empty |
+| `invalid_comment_id` | the comment id is not a number |
+| `not_found` | the issue or comment does not exist, or this account cannot see it |
+
 ## Transitioning Issues
 
-Move an issue to another status without leaving the CLI. With no `--to`, the command lists the
-transitions available from the issue's current status, each with its target status and the fields on
-its transition screen (`*` marks required).
+Move an issue to another status, set its resolution, and comment on it, all in one request. `--list`
+(the default without `--to`) shows the transitions available from the issue's current status, each
+with its target status and category, the fields on its transition screen (`*` marks required), and
+the allowed resolutions.
 
 ```sh
 # What can this issue move to?
-atlassian jira transition DMP-2431
+atlassian jira transition DMP-2431 --list
 # issue: DMP-2431
 # transitions:
 # - 11  Start Progress  -> In Progress [In Progress]
 # - 31  Close  -> Done [Done]
 #     fields: customfield_13841 (Task Category), resolution (Resolution)*
+#     resolution: Done, Won't Do
 
-# Preview the move and the resolved screen payload
-atlassian jira transition DMP-2431 --to Done --field resolution=Done --field "Task Category=Support" --dry-run --json
+# Preview the transition id and the full payload
+atlassian jira transition DMP-2431 --to Done --resolution Done --field "Task Category=Support" --dry-run --json
 
-# Close it
-atlassian jira transition DMP-2431 --to Done --field resolution=Done
+# Close it, with a comment in the same request
+atlassian jira transition DMP-2431 --to Done --resolution Done --comment-file reply.txt --format plain
+# status: transitioned
+# issue: DMP-2431
+# transition: 31 Close -> Done
+# - resolution (Resolution): {"name":"Done"}
+# issue_status: Done
+# resolution: Done
+# resolution_date: 2026-12-01T09:15:00.000-0800
+# comment: 10002
+# comment_url: https://your-site.atlassian.net/browse/DMP-2431?focusedCommentId=10002
 ```
 
-`--to` takes a transition id, a transition name, or a target status name, matched case-insensitively
-in that order, so `--to Done` works whether the workflow calls the move "Done", "Close", or
-"Resolve". If nothing matches, the command fails with `transition_not_available` and lists the valid
-transitions; if two transitions lead to the same status, it fails with `transition_ambiguous` and
-asks for the id.
+`--to` takes a transition id, a transition name, or a target status name, matched case-insensitively,
+so `--to Done` works whether the workflow calls the move "Done", "Close", or "Resolve". A name that
+fits more than one transition is refused; an id always settles it.
+
+`--resolution` sets the resolution. A move into a status in the Done category fails without one when
+its screen has a resolution field. A Done transition whose screen has none cannot be checked up front,
+so the result carries a warning when the issue ends up in a Done status with no resolution.
 
 `--field` uses the same `<id|name>=<value>` resolution and value coercion as `jira edit`, but against
-the transition screen: only fields on that screen can be set during the move. A field that is not on
-the screen fails with `field_not_settable` and the screen's fields in the error details. To set it,
-run `jira edit` first and then transition. No `--force --confirm` gate applies. Moving back depends on
-the workflow and may need a separate transition, so run `--dry-run` first on an unfamiliar one.
+the transition screen: only fields on that screen can be set during the move. Set any other field with
+`jira edit`.
+
+`--comment` and `--comment-file` follow the `--format` rules of `jira comment`. Jira only applies a
+comment when the transition has a screen, so one on a screenless transition is refused rather than
+lost; move the issue, then run `jira comment add`.
+
+After the move the issue is re-read, and its status, resolution, and resolution date print. If the
+re-read fails, the move still succeeded and the output carries a `warning`. If Jira moved the issue but
+the comment is not on it, the status is `transitioned_with_errors` and the command exits 1.
+
+| `code` | `details` |
+|--------|-----------|
+| `transition_not_found` | the available transitions |
+| `ambiguous_transition` | the transitions that match |
+| `resolution_required` | the allowed resolutions |
+| `field_not_on_screen` | the fields to set with `jira edit` instead, and the ones the screen takes |
+| `field_value_not_allowed` | the field's allowed values |
+| `comment_not_on_screen` | the transition, which has no screen |
+
+Where a next step is known, the error also carries a `hint` with the command to run.
+
+No `--force --confirm` gate applies. Moving back depends on the workflow and may need a separate
+transition, so run `--dry-run` first on an unfamiliar one.
 
 ## Searching And Sprint Reporting
 
@@ -353,7 +421,16 @@ atlassian confluence delete 123456 --force --confirm 123456
 atlassian confluence delete 123456 --purge --force --confirm 123456
 ```
 
-Sprint deletion is permanent and follows the same pattern. The preview reports how many issues the
+Deleting a comment is permanent too. The command already names the issue and the comment, so `--force`
+is enough; the preview shows the author, time, and start of the text.
+
+```sh
+# Preview, then permanently delete one comment
+atlassian jira comment delete DMP-2431 10001
+atlassian jira comment delete DMP-2431 10001 --force
+```
+
+Sprint deletion is permanent and follows the same pattern as an issue. The preview reports how many issues the
 sprint holds; Jira moves its open issues to the backlog.
 
 ```sh

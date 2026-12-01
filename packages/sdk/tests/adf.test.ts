@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { type AdfNode, isAdfDocument, markdownToAdf } from "../src/adf.js";
+import { type AdfNode, isAdfDocument, markdownToAdf, plainTextToAdf } from "../src/adf.js";
 
 describe("markdownToAdf", () => {
   it("converts paragraphs, keeping a single newline as a hard break", () => {
@@ -186,6 +186,42 @@ describe("markdownToAdf", () => {
 
   it("yields a valid empty document for empty input, since ADF rejects an empty text node", () => {
     expect(markdownToAdf("")).toEqual({ type: "doc", version: 1, content: [{ type: "paragraph", content: [] }] });
+  });
+});
+
+describe("plainTextToAdf", () => {
+  const p = (...lines: string[]): AdfNode => ({
+    type: "paragraph",
+    content: lines.flatMap((text, index) => [...(index > 0 ? [{ type: "hardBreak" }] : []), { type: "text", text }]),
+  });
+
+  it("makes a paragraph of each block separated by a blank line, keeping a === fence line literal", () => {
+    expect(plainTextToAdf("line one\n\n===\n\nline two")).toEqual({ type: "doc", version: 1, content: [p("line one"), p("==="), p("line two")] });
+  });
+
+  it("makes a hard break of each single newline inside a block", () => {
+    expect(plainTextToAdf("Hi Dana,\nThe fix is live.\n===\n\nThanks").content).toEqual([p("Hi Dana,", "The fix is live.", "==="), p("Thanks")]);
+  });
+
+  it("leaves markdown characters literal", () => {
+    const lines = ["# heading", "* star", "- dash", "> quote", "1. one", "---", "===", "**bold** _em_ `code` ~~gone~~ [a](https://b.dev)", "\\* | a | b |", "- [ ] task"];
+
+    expect(plainTextToAdf(lines.join("\n")).content).toEqual([p(...lines)]);
+    expect(plainTextToAdf("```\ncode\n```").content).toEqual([p("```", "code", "```")]);
+    expect(plainTextToAdf(lines.join("\n\n")).content).toEqual(lines.map((line) => p(line)));
+  });
+
+  it("keeps spacing inside a line", () => {
+    expect(plainTextToAdf("  indented  text \n\ttabbed").content).toEqual([p("  indented  text ", "\ttabbed")]);
+  });
+
+  it("separates blocks on runs of blank lines, whitespace-only lines, and CRLF, and ignores outer blank lines", () => {
+    expect(plainTextToAdf("\n\none\n\n\n\ntwo\n \t\nthree\n").content).toEqual([p("one"), p("two"), p("three")]);
+    expect(plainTextToAdf("one\r\nmore\r\n\r\ntwo\r\n").content).toEqual([p("one", "more"), p("two")]);
+  });
+
+  it("yields a valid empty document for empty input, since ADF rejects an empty text node", () => {
+    expect(plainTextToAdf(" \n\n")).toEqual({ type: "doc", version: 1, content: [{ type: "paragraph", content: [] }] });
   });
 });
 

@@ -18,12 +18,28 @@ export function errorCode(err: unknown): string {
   return "usage_error";
 }
 
+/**
+ * What to run next, by SDK error code. The SDK is also used without this CLI, so its own messages name
+ * no command.
+ */
+const CODE_HINTS: Record<string, (details: Record<string, unknown>) => string> = {
+  resolution_required: () => "Pass --resolution with one of the allowed values.",
+  field_not_on_screen: ({ issue, fields }) =>
+    `Set with \`jira edit ${String(issue)} ${(fields as string[]).map((field) => `--field "${field}=<value>"`).join(" ")}\` instead.`,
+  comment_not_on_screen: ({ issue }) => `Move ${String(issue)} without a comment, then run \`jira comment add ${String(issue)}\`.`,
+};
+
+function hintFor(err: unknown): string | undefined {
+  if (err instanceof UsageError || err instanceof AtlassianConfigError) return err.hint;
+  return err instanceof AtlassianFieldError ? CODE_HINTS[err.code]?.(err.details as Record<string, unknown>) : undefined;
+}
+
 /** The structured form of a failure, shared by every command so `--json` errors look the same everywhere. */
 export function errorPayload(err: unknown): Record<string, unknown> {
   const message = err instanceof Error ? err.message : String(err);
   const code = err instanceof UsageError ? "usage_error" : errorCode(err);
   const details = err instanceof AtlassianError && !(err instanceof AtlassianConfigError) ? err.details : undefined;
-  const hint = err instanceof UsageError || err instanceof AtlassianConfigError ? err.hint : undefined;
+  const hint = hintFor(err);
   const reason = err instanceof AtlassianConfigError ? err.reason : undefined;
   const validValues = err instanceof UsageError ? err.validValues : undefined;
   return { status: "error", code, message, details, reason, valid_values: validValues, hint };
