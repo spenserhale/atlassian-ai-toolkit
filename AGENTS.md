@@ -38,6 +38,8 @@ refs/                Ignored reference repos and downloaded examples
 
 The SDK is the source of truth. CLI and MCP code must not contain raw Atlassian REST calls.
 
+All business logic belongs in the SDK, including validation, safety checks, and reading back what a write did. Other TypeScript projects install the SDK on its own, on Bun or Node, and have neither the CLI nor the MCP server. CLI and MCP code parses input, gates destructive calls, and formats output. SDK error messages name no CLI command, flag, or MCP tool; the CLI and MCP add those as hints, keyed by error code.
+
 Use Atlassian Cloud Basic auth with `ATLASSIAN_EMAIL` and `ATLASSIAN_API_TOKEN`. Do not use local tokens or `.env` values with third-party code under `refs/`.
 
 Destructive operations require explicit safeguards:

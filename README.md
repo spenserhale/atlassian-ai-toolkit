@@ -459,7 +459,25 @@ bun run dev:mcp
 
 The token should be scoped to the smallest set of Jira and Confluence permissions needed for the workflow. Third-party reference implementations live under `refs/`, which is intentionally gitignored so this repo never vendors or executes unreviewed code with local credentials.
 
-## SDK Configuration
+## Use The SDK In A TypeScript Project
+
+All of the business logic is in `@atlassian-ai-toolkit/sdk`, so a project can move, comment on, and edit
+issues with no CLI and no MCP server. It runs on Bun and on Node 20+ and ships type declarations. The
+[SDK README](./packages/sdk/README.md) covers installing it and every call used here.
+
+```ts
+import { AtlassianClient, loadConfig } from "@atlassian-ai-toolkit/sdk";
+
+const client = new AtlassianClient(await loadConfig());
+const result = await client.transitionJiraIssue("DMP-2431", {
+  to: "Done",
+  resolution: "Done",
+  comment: { body: "Shipped.", format: "plain" },
+});
+console.log(result.issue); // { status, statusCategory, resolution, resolutionDate }
+```
+
+### Configuration
 
 Use `loadConfig()` to resolve credentials the same way the CLI and MCP server do, including the OS keychain when running on Bun. `resolveConfig()` stays synchronous and skips the keychain.
 
