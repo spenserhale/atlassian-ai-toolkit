@@ -130,6 +130,32 @@ describe("markdownToAdf", () => {
     expect(types("- one\n\n1. first")).toEqual(["bulletList", "orderedList"]);
   });
 
+  it("keeps a heading and paragraph after a list at the top level", () => {
+    const doc = markdownToAdf("Intro paragraph\n\n- one\n- two\n\n## Next section\n\nClosing paragraph");
+
+    expect(doc.content.map((node) => node.type)).toEqual(["paragraph", "bulletList", "heading", "paragraph"]);
+  });
+
+  it("keeps a table directly under a list at the top level, since ADF allows no table in a list item", () => {
+    const types = (markdown: string) => markdownToAdf(markdown).content.map((node) => node.type);
+
+    expect(types("- one\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter")).toEqual(["bulletList", "table", "paragraph"]);
+    expect(types("1. one\n| A | B |\n| --- | --- |\n| 1 | 2 |")).toEqual(["orderedList", "table"]);
+  });
+
+  it("ends a list at a blank line when the next line is indented less than the item's text", () => {
+    const types = (markdown: string) => markdownToAdf(markdown).content.map((node) => node.type);
+
+    expect(types("- one\n\n After the list")).toEqual(["bulletList", "paragraph"]);
+    expect(types("- one\n\n After the list")).toEqual(["bulletList", "paragraph"]);
+    expect(types("- one\n\n ## Heading\n\nAfter")).toEqual(["bulletList", "heading", "paragraph"]);
+  });
+
+  it("still keeps a tab-indented paragraph inside its list item", () => {
+    expect(markdownToAdf("- one\n\n\tmore of one").content.map((node) => node.type)).toEqual(["bulletList"]);
+    expect(markdownToAdf("1. one\n\n   more of one").content.map((node) => node.type)).toEqual(["orderedList"]);
+  });
+
   it("gives an empty blockquote a paragraph for the same reason", () => {
     expect(markdownToAdf(">").content[0]).toEqual({ type: "blockquote", content: [{ type: "paragraph", content: [] }] });
   });

@@ -183,14 +183,14 @@ function collectListItems(lines: readonly string[], from: number, ordered: boole
     if (items.length === 0) break;
 
     if (line.trim().length === 0) {
-      // A blank line ends the list unless the next content line still belongs to it.
+      // A blank line ends the list unless the next content line still belongs to it: the line reaches the
+      // item's text, two columns past the marker or a tab, or it is a real marker at this indent.
       let lookahead = index + 1;
       while (lookahead < lines.length && (lines[lookahead] ?? "").trim().length === 0) lookahead += 1;
       const nextLine = lines[lookahead] ?? "";
-      // Only a real marker at this indent continues the list; a plain line at the same indent is a new paragraph.
       const nextMarker = marker.exec(nextLine);
-      const continues =
-        lookahead < lines.length && (indentOf(nextLine) > base || (nextMarker !== null && (nextMarker[1] ?? "").length === base));
+      const inItem = indentOf(nextLine) >= base + 2 || (indentOf(nextLine) > base && nextLine[base] === "\t");
+      const continues = lookahead < lines.length && (inItem || (nextMarker !== null && (nextMarker[1] ?? "").length === base));
       if (!continues) break;
       items[items.length - 1]?.push("");
       index = lookahead;
@@ -202,8 +202,8 @@ function collectListItems(lines: readonly string[], from: number, ordered: boole
       index += 1;
       continue;
     }
-    // A differently-marked line at the same indent starts a new block instead of continuing this one.
-    if (startsBlock(line)) break;
+    // A differently-marked line or a table at the same indent starts a new block instead of continuing this one.
+    if (startsBlock(line) || startsTable(lines, index)) break;
     items[items.length - 1]?.push(line.trim());
     index += 1;
   }
