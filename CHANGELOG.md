@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- Standalone binaries no longer load `bunfig.toml` from the directory they run in. A `preload` entry there could run code.
+
 ## [0.12.0] - 2026-12-01
 
 ### Added
