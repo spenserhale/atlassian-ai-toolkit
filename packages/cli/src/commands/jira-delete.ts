@@ -1,5 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import { AtlassianClient, loadConfig } from "@atlassian-ai-toolkit/sdk";
+import { failPlain } from "../errors.js";
 
 interface DeleteFlags {
   readonly confirm?: string;
@@ -77,8 +78,7 @@ export const jiraDeleteCommand = buildCommand({
       const result = { status: "deleted", issue: { id: issue.id, key: issue.key }, deleteSubtasks: flags["delete-subtasks"] };
       console.log(flags.json ? JSON.stringify(result, null, 2) : `status: deleted\nissue: ${issue.key}`);
     } catch (err) {
-      console.error(`error: ${err instanceof Error ? err.message : err}`);
-      process.exit(1);
+      failPlain(err);
     }
   },
 });

@@ -26,7 +26,7 @@ We will store credentials with `Bun.secrets` under service `atlassian-ai-toolkit
 - **Entries:** `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN`, grouped as one `auth` resource named `atlassian`. The site URL and email are not secret, but the toolkit has no user config file, and storing them beside the token is what lets the MCP server run with no `env` block. Only the token is hidden at the prompt. Optional settings (`ATLASSIAN_JIRA_PROJECT`, `ATLASSIAN_JIRA_BOARD_ID`, `ATLASSIAN_STORY_POINTS_FIELD`) stay env-only.
 - **Precedence:** `SDK overrides > process env > nearest .env > keychain`. A project `.env` is an explicit per-project override, and `op run` and CI keep working unchanged.
 - **Lookup:** `loadConfig()` reads only credentials no higher source supplied, in parallel, and treats any store error as `keychain.status: unavailable`. `ATLASSIAN_KEYCHAIN=0` turns the lookup off. `resolveConfig()` stays synchronous.
-- **`.env` discovery:** the resolver now walks up from cwd and reads `.env` files itself (nearest wins), so it can label a value's source as `envfile:<path>`. Before, only the cwd `.env` was read, implicitly by Bun.
+- **`.env` discovery** (superseded by [decision 0002](./0002-env-file-scope-and-endpoint.md)): the resolver now walks up from cwd and reads `.env` files itself (nearest wins), so it can label a value's source as `envfile:<path>`. Before, only the cwd `.env` was read, implicitly by Bun.
 - **Writes:** only through the CLI `auth` commands. The MCP server reads the keychain and gets a read-only `atlassian_config_status` tool, but no tool that writes or deletes secrets.
 - **No** plaintext fallback store, no profiles, and `auth migrate` never edits files.
 

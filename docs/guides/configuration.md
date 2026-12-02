@@ -19,6 +19,8 @@ Read this guide when configuring a machine for `atlassian-ai-toolkit`, comparing
 | `ATLASSIAN_JIRA_BOARD_ID` | No | env, `.env` | Default board for board-scoped sprint commands |
 | `ATLASSIAN_KEYCHAIN` | No | env, `.env` | Set to `0`, `false`, `no`, or `off` to skip the keychain lookup |
 
+Prefer the OS keychain (`atlassian auth set atlassian`). Failing that, use a `.env` file in the folder you run the toolkit from, or export the variables.
+
 ## The shared resolver
 
 The CLI, the MCP server, and SDK callers that use `loadConfig()` share one resolver in `packages/sdk/src/config.ts`. Precedence for each credential:
@@ -26,13 +28,23 @@ The CLI, the MCP server, and SDK callers that use `loadConfig()` share one resol
 ```
 explicit SDK overrides
   > process environment
-  > nearest .env, walking up from the current working directory
+  > .env in the current working directory (parent folders are not read)
   > OS keychain (service "atlassian-ai-toolkit")
 ```
 
+The order decides which value wins when a key is set in several places. It is not a recommendation: the keychain is the preferred place, and a `.env` or an exported value only overrides it.
+
 The keychain is only asked for credentials that the environment and `.env` files did not supply, so an explicit value never triggers a keychain prompt. If the keychain is unavailable (no Secret Service on Linux, a locked keychain, a non-Bun runtime), the lookup is skipped and the rest of the chain works as before. See [decision 0001](../decisions/0001-os-keychain-credential-store.md).
 
-Bun loads the `.env` in the current directory into the process environment on its own. When a process value matches that `.env` value, the toolkit reports it as coming from the file (`envfile:<path>`), so `auth list` and `auth migrate` can tell you which file holds it.
+### `.env` files
+
+- Only `.env` in the current working directory is read. A `.env` in a parent folder is ignored: run from the folder that holds it, export the variables, or move the credentials to the keychain.
+- Only the `ATLASSIAN_*` keys in the table above are taken from it. Nothing in it is copied into the process environment.
+- **A site URL in `.env` only applies to credentials from the same file.** `ATLASSIAN_SITE_URL` decides where the email and API token are sent, so a `.env` may set it only when that same file also supplies `ATLASSIAN_EMAIL` and `ATLASSIAN_API_TOKEN`. If either comes from the keychain, the environment, or an explicit SDK argument, the command stops with a config error (exit code 3) before any request, and names the file, the host, and where each credential came from. Export `ATLASSIAN_SITE_URL`, pass it explicitly, or put both credentials in the same `.env`. Keychain credentials take their site URL from the keychain, where `auth set` stores it. This keeps a `.env` in a folder you do not control from sending your stored token to another server.
+
+**Standalone binary.** The binary is built with Bun's own `.env` loading off, so it reads only the toolkit's keys from `./.env`. Settings the runtime reads from the environment, such as `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, and `NODE_TLS_REJECT_UNAUTHORIZED`, must be exported; a `.env` file does not set them.
+
+**Running from source.** Under `bun run`, Bun copies the working folder's `.env`, `.env.local`, and `.env.<NODE_ENV>` variants into the process environment before the toolkit starts, including settings such as `HTTPS_PROXY`. When a process value equals the value in one of those files, the toolkit reports it as coming from that file (`envfile:<path>`) and applies the site URL rule to it. This is best effort: a value Bun loaded and an exported one look the same. See [decision 0002](../decisions/0002-env-file-scope-and-endpoint.md).
 
 Check the result at any time. Values are always redacted:
 
@@ -49,7 +61,7 @@ atlassian config show --json   # the same, for agents
 | Terminal exports (`export ATLASSIAN_...=`) | Yes | Only if the host inherited that shell | No file | Quick session |
 | `op run --env-file=<op-reference-template>` | Yes | Yes, as a wrapper command | No rendered file | Credentials already in 1Password; headless machines |
 | MCP host `env` block | No | Yes | Yes, in the host config | Hosts where the keychain is unavailable |
-| Project `.env` | Yes, walking up from cwd | Only if the server's cwd is inside the project | Yes | Per-project override |
+| Project `.env` | Yes, from the working folder only | Only if the server's working folder holds it | Yes | Per-project override |
 
 Every option uses the same names (keychain entries are named by their env var), so a value moved from one option to another keeps working.
 
@@ -136,7 +148,7 @@ The MCP server loads configuration on every tool call, so a token rotated with `
 }
 ```
 
-Call the `atlassian_config_status` tool to see whether the server found credentials and where they came from. It never returns values. The MCP server has no tool that writes or deletes keychain entries; use the CLI for that.
+Call the `atlassian_config_status` tool to see whether the server found credentials and where they came from. It never returns values. The server reads `.env` only from its own working folder, and a site URL there follows the [`.env` rule](#env-files); when it refuses one, `atlassian_config_status` reports `configured: false` with the reason in `error`. The MCP server has no tool that writes or deletes keychain entries; use the CLI for that.
 
 If the keychain is unavailable on that machine, fall back to an `env` block or an `op run` wrapper:
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { FastMCP, UserError } from "fastmcp";
-import { AtlassianFieldError } from "@atlassian-ai-toolkit/sdk";
+import { AtlassianConfigError, AtlassianFieldError, AtlassianMissingCredentialsError } from "@atlassian-ai-toolkit/sdk";
 import { toToolError, withStructuredErrors } from "../src/errors.js";
 
 describe("toToolError", () => {
@@ -43,5 +43,15 @@ describe("withStructuredErrors", () => {
     const thrown = await registered?.execute({}, {}).catch((err: unknown) => err);
     expect(thrown).toBeInstanceOf(UserError);
     expect((thrown as UserError).extras).toMatchObject({ code: "version_conflict", details: { current: 7 } });
+  });
+});
+
+describe("config error hints", () => {
+  it("recommends the keychain first for missing credentials and passes other config hints through", () => {
+    const missing = toToolError(new AtlassianMissingCredentialsError(["ATLASSIAN_API_TOKEN"])) as UserError;
+    expect(missing.extras).toMatchObject({ code: "CONFIG_ERROR" });
+    expect(String(missing.extras?.hint)).toMatch(/^Store them in the OS keychain with `atlassian auth set atlassian` \(preferred\)/);
+    const redirect = toToolError(new AtlassianConfigError("ATLASSIAN_SITE_URL in ./.env points at evil", "put it in the same .env")) as UserError;
+    expect(redirect.extras?.hint).toBe("put it in the same .env");
   });
 });

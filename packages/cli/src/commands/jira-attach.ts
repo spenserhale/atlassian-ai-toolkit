@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import { readFile } from "node:fs/promises";
 import { buildCommand } from "@stricli/core";
 import { AtlassianClient, loadConfig } from "@atlassian-ai-toolkit/sdk";
+import { failPlain } from "../errors.js";
 import type { JiraAttachmentUpload } from "@atlassian-ai-toolkit/sdk";
 
 interface AttachFlags {
@@ -55,8 +56,7 @@ export const jiraAttachCommand = buildCommand({
         console.log(`attachment: ${attachment.id} ${attachment.filename ?? ""} (${attachment.size ?? "?"} bytes)`);
       }
     } catch (err) {
-      console.error(`error: ${err instanceof Error ? err.message : err}`);
-      process.exit(1);
+      failPlain(err);
     }
   },
 });

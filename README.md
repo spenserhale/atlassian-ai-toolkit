@@ -87,7 +87,11 @@ export ATLASSIAN_EMAIL="you@example.com"
 export ATLASSIAN_API_TOKEN="your-api-token"
 ```
 
-Precedence is process env > nearest `.env` > OS keychain. Set `ATLASSIAN_KEYCHAIN=0` to skip the keychain. See the [configuration guide](./docs/guides/configuration.md) for the commands, caveats (macOS access prompts, Linux needing a Secret Service daemon), and MCP setup, and the [security guide](./docs/guides/security.md).
+### `.env` file
+
+Failing the keychain, put the three values in a `.env` file in the folder you run the toolkit from (copy `.env.example`). Only that folder's `.env` is read, not one in a parent folder. A site URL in `.env` applies only when the same file also holds the email and API token: if they come from the keychain or the environment, the command stops with a config error (exit code 3) instead of sending them to the host the file names.
+
+When a key is set in several places, process env wins over `./.env`, which wins over the OS keychain. Set `ATLASSIAN_KEYCHAIN=0` to skip the keychain. See the [configuration guide](./docs/guides/configuration.md) for the commands, caveats (macOS access prompts, Linux needing a Secret Service daemon), and MCP setup, and the [security guide](./docs/guides/security.md).
 
 ## Creating Issues
 

@@ -97,9 +97,14 @@ jobs:
           bun build ./src/bin.ts \
             --compile \
             --no-compile-autoload-bunfig \
+            --no-compile-autoload-dotenv \
             --minify \
             --target=${{ matrix.target }} \
             --outfile ./dist/${{ matrix.asset }}
+
+      - name: Check the binary ignores bunfig.toml and .env autoloading
+        if: matrix.target == 'bun-linux-x64'
+        run: scripts/check-binary-isolation.sh packages/cli/dist/${{ matrix.asset }}
 
       - name: Generate checksum
         working-directory: packages/cli/dist

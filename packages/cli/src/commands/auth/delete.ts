@@ -15,7 +15,7 @@ export const authDeleteCommand = buildCommand({
   docs: {
     brief: "Remove credentials from the OS keychain (requires --yes)",
     fullDescription:
-      "Deletes the resource's keychain entries, or only --key. Values set through env or .env files are not touched.",
+      "Deletes the resource's keychain entries, or only --key. Values set through env or ./.env are not touched.",
   },
   parameters: {
     positional: resourcePositional,

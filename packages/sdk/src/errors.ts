@@ -60,3 +60,14 @@ export class AtlassianConfigError extends AtlassianError {
     this.name = "AtlassianConfigError";
   }
 }
+
+/** A required credential no source supplied. `missing` lists the env var names. */
+export class AtlassianMissingCredentialsError extends AtlassianConfigError {
+  constructor(public readonly missing: readonly string[]) {
+    super(
+      `Missing Atlassian credentials: ${missing.join(", ")}`,
+      "Store them in the OS keychain (preferred), put them in a .env file in the working folder, or export them as environment variables."
+    );
+    this.name = "AtlassianMissingCredentialsError";
+  }
+}
