@@ -44,7 +44,12 @@ The keychain is only asked for credentials that the environment and `.env` files
 
 **Standalone binary.** The binary is built with Bun's own `.env` loading off, so it reads only the toolkit's keys from `./.env`. Settings the runtime reads from the environment, such as `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, and `NODE_TLS_REJECT_UNAUTHORIZED`, must be exported; a `.env` file does not set them.
 
-**Running from source.** Under `bun run`, Bun copies the working folder's `.env`, `.env.local`, and `.env.<NODE_ENV>` variants into the process environment before the toolkit starts, including settings such as `HTTPS_PROXY`. When a process value equals the value in one of those files, the toolkit reports it as coming from that file (`envfile:<path>`) and applies the site URL rule to it. This is best effort: a value Bun loaded and an exported one look the same. See [decision 0002](../decisions/0002-env-file-scope-and-endpoint.md).
+**Running from source.** Under `bun run`, Bun copies the working folder's `.env`, `.env.local`, and `.env.<NODE_ENV>` variants into the process environment before the toolkit starts, including settings such as `HTTPS_PROXY`. A value Bun loaded and an exported one then look the same, so the toolkit leans toward the file:
+
+- If one of those files sets `ATLASSIAN_SITE_URL` at all, the site URL counts as that file's (`envfile:<path>`), even if you also exported one. Bun reads quotes, `$VAR` references, and comments its own way, so the toolkit does not try to match the value.
+- An email or API token counts as a file's only when the value matches the file's.
+
+To use an exported site URL while that folder's `.env` sets another, start Bun with `--no-env-file` (the toolkit still reads `./.env` itself) or use the standalone binary. Outside `bun run` (the standalone binary, Node), an exported value always counts as exported. See [decision 0002](../decisions/0002-env-file-scope-and-endpoint.md).
 
 Check the result at any time. Values are always redacted:
 

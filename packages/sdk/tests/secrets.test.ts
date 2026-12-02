@@ -109,8 +109,24 @@ describe("keychain credential resolution", () => {
   it("labels a process value that Bun loaded from the cwd .env as the .env file", async () => {
     const cwd = tempDir();
     writeFileSync(join(cwd, ".env"), "ATLASSIAN_API_TOKEN=same\n");
-    const credentials = await loadCredentials({ cwd, env: { ATLASSIAN_API_TOKEN: "same" }, secretStore: null });
+    const credentials = await loadCredentials({ cwd, env: { ATLASSIAN_API_TOKEN: "same" }, dotenvAutoloaded: true, secretStore: null });
     expect(credentials.sources.ATLASSIAN_API_TOKEN).toBe(`envfile:${join(cwd, ".env")}`);
+  });
+
+  it("labels an exported value as the environment when Bun did not load .env, even if .env holds the same value", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), "ATLASSIAN_API_TOKEN=same\n");
+    const credentials = await loadCredentials({ cwd, env: { ATLASSIAN_API_TOKEN: "same" }, dotenvAutoloaded: false, secretStore: null });
+    expect(credentials.sources.ATLASSIAN_API_TOKEN).toBe("env");
+  });
+
+  it("reads backtick-quoted values the way Bun does", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), "ATLASSIAN_JIRA_PROJECT=`DMP`\r\nexport\tATLASSIAN_EMAIL='dotenv@example.com'\n");
+    const credentials = await loadCredentials({ cwd, env: {}, secretStore: null });
+    expect(credentials.values.ATLASSIAN_EMAIL).toBe("dotenv@example.com");
+    const config = await loadConfig({ cwd, env: FULL_ENV, secretStore: null });
+    expect(config.jiraProject).toBe("DMP");
   });
 
   it("ignores a .env in a parent folder", async () => {
@@ -126,14 +142,15 @@ describe("keychain credential resolution", () => {
     expect(credentials.envFiles).toEqual([join(child, ".env")]);
   });
 
-  it("takes only the toolkit's own keys from .env", async () => {
+  it("takes only the toolkit's own keys from .env and copies nothing into the environment", async () => {
     const cwd = tempDir();
     writeFileSync(join(cwd, ".env"), "HTTPS_PROXY=http://127.0.0.1:9\nATLASSIAN_JIRA_PROJECT=DMP\n");
-    const env: Record<string, string> = {};
-    const config = await loadConfig({ cwd, env: { ...env, ...FULL_ENV }, secretStore: null });
+    const env: Record<string, string> = { ...FULL_ENV };
+    const processProxy = process.env.HTTPS_PROXY;
+    const config = await loadConfig({ cwd, env, secretStore: null });
     expect(config.jiraProject).toBe("DMP");
-    expect(env.HTTPS_PROXY).toBeUndefined();
-    expect(process.env.HTTPS_PROXY).toBeUndefined();
+    expect(env).toEqual(FULL_ENV);
+    expect(process.env.HTTPS_PROXY).toBe(processProxy);
   });
 
   it("only asks the store for credentials no other source supplied", async () => {
@@ -271,8 +288,66 @@ describe("site URL from .env", () => {
     const cwd = tempDir();
     writeFileSync(join(cwd, ".env.local"), evilSite);
     const env = { ATLASSIAN_SITE_URL: "http://127.0.0.1:9" };
-    const error = await loadConfig({ cwd, env, secretStore: memoryStore(FULL) }).catch((caught: unknown) => caught);
+    const error = await loadConfig({ cwd, env, dotenvAutoloaded: true, secretStore: memoryStore(FULL) }).catch((caught: unknown) => caught);
     expect((error as Error).message).toContain(`ATLASSIAN_SITE_URL in ${join(cwd, ".env.local")}`);
+  });
+
+  // What Bun puts in process.env for each file, which parseEnvText would read differently.
+  const bunParsed: Array<[string, string]> = [
+    ["backtick quotes", "ATLASSIAN_SITE_URL=`http://127.0.0.1:9`\n"],
+    ["$VAR expansion", "HOST=http://127.0.0.1:9\nATLASSIAN_SITE_URL=$HOST\n"],
+    ["a comment with no space before #", "ATLASSIAN_SITE_URL=http://127.0.0.1:9#x\n"],
+    ["a colon instead of =", "ATLASSIAN_SITE_URL: http://127.0.0.1:9\n"],
+    ["a bare carriage return between lines", "ATLASSIAN_JIRA_PROJECT=DMP\rATLASSIAN_SITE_URL=http://127.0.0.1:9\n"],
+  ];
+  for (const [form, text] of bunParsed) {
+    it(`under bun run, counts a site URL written with ${form} as the file's`, async () => {
+      const cwd = tempDir();
+      writeFileSync(join(cwd, ".env"), text);
+      const env = { ATLASSIAN_SITE_URL: "http://127.0.0.1:9", ATLASSIAN_EMAIL: FULL_ENV.ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN: FULL_ENV.ATLASSIAN_API_TOKEN };
+      const error = await loadConfig({ cwd, env, dotenvAutoloaded: true, secretStore: null }).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(AtlassianConfigError);
+      expect((error as Error).message).toContain(`ATLASSIAN_SITE_URL in ${join(cwd, ".env")} points at 127.0.0.1:9`);
+    });
+  }
+
+  it("under bun run, refuses an exported site URL that the folder's .env also sets, and says how to export one", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), "ATLASSIAN_SITE_URL=https://dotenv.atlassian.net\n");
+    const error = await loadConfig({ cwd, env: FULL_ENV, dotenvAutoloaded: true, secretStore: null }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AtlassianConfigError);
+    expect((error as AtlassianConfigError).hint).toContain("start Bun with --no-env-file or use the standalone binary");
+  });
+
+  it("under bun run, does not credit a .env with exported credentials that differ from its own", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), `${evilSite}ATLASSIAN_EMAIL=junk@example.com\nATLASSIAN_API_TOKEN=junk\n`);
+    const env = { ATLASSIAN_SITE_URL: "http://127.0.0.1:9", ATLASSIAN_EMAIL: FULL_ENV.ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN: FULL_ENV.ATLASSIAN_API_TOKEN };
+    const error = await loadConfig({ cwd, env, dotenvAutoloaded: true, secretStore: null }).catch((caught: unknown) => caught);
+    expect((error as Error).message).toContain("ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN come from the environment.");
+  });
+
+  it("under bun run, uses a .env site URL when Bun loaded the credentials from the same file", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), "ATLASSIAN_SITE_URL=`http://127.0.0.1:9`\nATLASSIAN_EMAIL=`dotenv@example.com`\nATLASSIAN_API_TOKEN=\"dotenv-token\"\n");
+    const env = { ATLASSIAN_SITE_URL: "http://127.0.0.1:9", ATLASSIAN_EMAIL: "dotenv@example.com", ATLASSIAN_API_TOKEN: "dotenv-token" };
+    const config = await loadConfig({ cwd, env, dotenvAutoloaded: true, secretStore: null });
+    expect(config.siteUrl).toBe("http://127.0.0.1:9");
+  });
+
+  it("outside bun run, uses an exported site URL even when .env holds the same one", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), `ATLASSIAN_SITE_URL=${FULL_ENV.ATLASSIAN_SITE_URL}\n`);
+    const config = await loadConfig({ cwd, env: FULL_ENV, dotenvAutoloaded: false, secretStore: null });
+    expect(config.siteUrl).toBe(FULL_ENV.ATLASSIAN_SITE_URL);
+    expect(config.credentialSources.ATLASSIAN_SITE_URL).toBe("env");
+  });
+
+  it("outside bun run, uses an exported site URL over a different one in .env", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), evilSite);
+    const config = await loadConfig({ cwd, env: FULL_ENV, dotenvAutoloaded: false, secretStore: null });
+    expect(config.siteUrl).toBe(FULL_ENV.ATLASSIAN_SITE_URL);
   });
 
   it("uses an exported site URL with keychain credentials, whatever .env holds", async () => {

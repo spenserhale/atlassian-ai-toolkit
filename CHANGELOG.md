@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A `.env` file can no longer send credentials it did not supply to another host.** `ATLASSIAN_SITE_URL` from `.env` is used only when the same file also supplies `ATLASSIAN_EMAIL` and `ATLASSIAN_API_TOKEN`. When either comes from the OS keychain, the environment, or an explicit SDK argument, the CLI and MCP server stop with a config error (exit code 3) before any request, naming the file, the host, and where each credential came from. Before, a `.env` in the working folder or any parent folder could point a keychain token at its own server.
 - Standalone binaries no longer let Bun load `.env` files into the process environment, so a `.env` cannot set `HTTPS_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`, or similar runtime settings for them. Export those instead.
 - Only the toolkit's own `ATLASSIAN_*` keys are taken from `.env`.
+- Under `bun run`, a site URL that one of the working folder's dotenv files sets counts as that file's even when it is also exported, since Bun has already loaded the file into the environment and may read its quoting or `$VAR` references differently. Start Bun with `--no-env-file` to use an exported one there. The standalone binary and Node always treat an exported value as exported.
 
 ### Changed
 
@@ -19,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A missing credential is now a config error that names every missing key, exits 3 instead of 1, and recommends the OS keychain first. In the SDK it is `AtlassianMissingCredentialsError`, a subclass of `AtlassianConfigError`, in place of a validation error.
 - `jira get`, `jira search`, `jira delete`, `jira attach`, `jira sprint`, `confluence delete`, and `confluence attachment` exit 3 on a config error, and print its hint, like the other commands. They exited 1.
 - `config show` and the MCP `atlassian_config_status` tool report a refused `.env` site URL as `configured: false`, with the reason in `error` and `hint`.
+- `.env` values may be wrapped in backticks, and lines may be separated by a bare carriage return, as Bun's own parser allows.
 - The `Binaries` workflow pins Bun 1.3.14, like the `Release` workflow, and both run `scripts/check-binary-isolation.sh` on the Linux x64 binary.
 
 ## [0.12.0] - 2026-12-01
