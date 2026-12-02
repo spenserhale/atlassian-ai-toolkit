@@ -24,6 +24,11 @@ export interface ResolveConfigOptions {
   cwd?: string;
   /** Process environment to read. Defaults to `process.env`. */
   env?: Env;
+  /**
+   * Whether Bun already copied the working folder's dotenv files into `env`, as `bun run` does unless
+   * started with `--no-env-file`. Defaults to detecting it; see bunLoadedDotenv().
+   */
+  dotenvAutoloaded?: boolean;
   /** Credentials already read from the OS keychain; see loadConfig(). */
   keychainValues?: Record<string, string>;
   /** Keychain lookup status to report; defaults to disabled. */
@@ -47,6 +52,8 @@ export interface CredentialResolution {
   keychain: KeychainState;
   envFiles: string[];
   cwd: string;
+  /** Whether Bun loaded the working folder's dotenv files into the process before the toolkit read it. */
+  dotenvAutoloaded: boolean;
 }
 
 export type ResolvedConfig = AtlassianConfig & {
@@ -56,12 +63,18 @@ export type ResolvedConfig = AtlassianConfig & {
   envFiles: string[];
 };
 
-interface EnvFileData {
-  files: string[];
+interface DotenvFile {
+  file: string;
   values: Env;
-  sources: Record<string, string>;
-  /** Other dotenv files Bun loads into `process.env` under `bun run`; used only to label such values. */
-  autoloaded: Array<{ file: string; values: Env }>;
+  /** Whether the file sets the site URL in any form Bun's parser accepts, even one parseEnvText reads differently. */
+  setsEndpoint: boolean;
+}
+
+interface EnvFileData {
+  /** `<cwd>/.env`, the only file read as a source. */
+  dotenv?: DotenvFile;
+  /** Every dotenv file in the working folder that Bun may load under `bun run`, `.env` included. Used only to label process values. */
+  bunLoaded: DotenvFile[];
 }
 
 interface Picked {
@@ -85,19 +98,27 @@ const ENV_FILE_KEYS: readonly string[] = [
 ];
 
 /**
- * Dotenv files besides `.env` that Bun copies into `process.env` before code runs under `bun run`.
- * They are never read as a source; a process value equal to one is labeled as coming from that file,
- * so a value Bun loaded is not mistaken for an exported one.
+ * Dotenv files Bun copies into `process.env` before code runs under `bun run`, highest precedence
+ * first. Only `.env` is read as a source; the others are read only to label process values Bun took
+ * from them, so a value Bun loaded is not mistaken for an exported one.
  */
-const BUN_AUTOLOADED_ENV_FILES = [
+const BUN_DOTENV_FILES = [
+  ".env.development.local",
+  ".env.production.local",
+  ".env.test.local",
   ".env.local",
   ".env.development",
   ".env.production",
   ".env.test",
-  ".env.development.local",
-  ".env.production.local",
-  ".env.test.local",
+  ".env",
 ];
+
+/**
+ * A line that sets the site URL in any form Bun's dotenv parser accepts: `=` or `:` after the key,
+ * with or without `export`. Matched against the raw text, so quoting, `$VAR` expansion, or comments
+ * that parseEnvText reads differently from Bun cannot hide it.
+ */
+const SETS_ENDPOINT = new RegExp(`^\\s*(?:export\\s+)?${ENDPOINT_KEY}\\s*[=:]`, "m");
 
 const CONFIG_KEY_ENV: Record<"siteUrl" | "email" | "apiToken", string> = {
   siteUrl: "ATLASSIAN_SITE_URL",
@@ -122,20 +143,40 @@ function optionalNumber(value: string | undefined): number | undefined {
 }
 
 /**
- * Process env first, then the working folder's `.env`. Under `bun run`, Bun loads the working
- * folder's dotenv files into `process.env` on its own, so a process value equal to one of those
- * files' values is reported as coming from that file, not as exported.
+ * Whether Bun copied the working folder's dotenv files into `process.env` before this code ran:
+ * true under `bun run` unless Bun was started with `--no-env-file`. Node does not load them on its
+ * own, and this toolkit's standalone binaries are compiled with `--no-compile-autoload-dotenv`; their
+ * entry point lives in Bun's embedded file system (`/$bunfs/` or `B:\~BUN\`).
  */
-function picker(env: Env, envFile: EnvFileData): (name: string) => Picked | undefined {
+function bunLoadedDotenv(): boolean {
+  const bun = (globalThis as { Bun?: { main?: string } }).Bun;
+  if (bun === undefined) return false;
+  if (process.execArgv.includes("--no-env-file")) return false;
+  return !/^(?:\/\$bunfs\/|[A-Za-z]:[\\/]~BUN[\\/])/.test(bun.main ?? "");
+}
+
+/**
+ * Process env first, then the working folder's `.env`. A process value counts as exported unless
+ * Bun loaded the folder's dotenv files into the process first (`bun run`), where a loaded value and
+ * an exported one look the same. Then a process value equal to one of those files' values counts as
+ * that file's, and a site URL counts as a file's whenever one sets it, because Bun's parser can turn
+ * the file's text into a value parseEnvText does not produce. Credentials count as a file's only when
+ * the values match: crediting a file with an exported credential would let its site URL receive it.
+ */
+function picker(env: Env, envFile: EnvFileData, dotenvAutoloaded: boolean): (name: string) => Picked | undefined {
   return (name) => {
     const fromProcess = nonEmpty(env[name]);
-    const fromFile = nonEmpty(envFile.values[name]);
-    if (fromFile !== undefined && (fromProcess === undefined || fromProcess === fromFile)) {
-      return { value: fromFile, source: `envfile:${envFile.sources[name] ?? "unknown"}` };
+    if (fromProcess === undefined) {
+      const fromFile = nonEmpty(envFile.dotenv?.values[name]);
+      return fromFile === undefined || envFile.dotenv === undefined
+        ? undefined
+        : { value: fromFile, source: `envfile:${envFile.dotenv.file}` };
     }
-    if (fromProcess === undefined) return undefined;
-    const loadedBy = envFile.autoloaded.find((entry) => nonEmpty(entry.values[name]) === fromProcess);
-    return { value: fromProcess, source: loadedBy === undefined ? "env" : `envfile:${loadedBy.file}` };
+    if (!dotenvAutoloaded) return { value: fromProcess, source: "env" };
+    const loadedFrom =
+      envFile.bunLoaded.find((entry) => nonEmpty(entry.values[name]) === fromProcess) ??
+      (name === ENDPOINT_KEY ? envFile.bunLoaded.find((entry) => entry.setsEndpoint) : undefined);
+    return { value: fromProcess, source: loadedFrom === undefined ? "env" : `envfile:${loadedFrom.file}` };
   };
 }
 
@@ -179,10 +220,14 @@ export function envFileEndpointError(credentials: CredentialResolution): Atlassi
   const origins = [...bySource]
     .map(([origin, keys]) => `${keys.join(" and ")} ${keys.length === 1 ? "comes" : "come"} from ${origin}`)
     .join(", and ");
+  const fixes = credentials.dotenvAutoloaded
+    ? `Remove ${ENDPOINT_KEY} from that file, pass it explicitly, or put ${foreign.join(" and ")} in the same file. ` +
+      `Under \`bun run\`, Bun loads the file into the environment first, so an exported ${ENDPOINT_KEY} cannot be told apart from it; ` +
+      `to export one, start Bun with --no-env-file or use the standalone binary.`
+    : `Export ${ENDPOINT_KEY} or pass it explicitly, or put ${foreign.join(" and ")} in the same .env.`;
   return new AtlassianConfigError(
     `${ENDPOINT_KEY} in ${file} points at ${hostOf(credentials.values[ENDPOINT_KEY])}, but ${origins}.`,
-    `A .env file can only redirect credentials it supplies itself. Export ${ENDPOINT_KEY} or pass it explicitly, ` +
-      `or put ${foreign.join(" and ")} in the same .env. If you did not write that file, do not run the toolkit in this folder.`
+    `A .env file can only redirect credentials it supplies itself. ${fixes} If you did not write that file, do not run the toolkit in this folder.`
   );
 }
 
@@ -196,19 +241,20 @@ function overrideFor(key: string, overrides: Partial<AtlassianConfig>): string |
 }
 
 function keychainDisabled(env: Env, envFile: EnvFileData): boolean {
-  const value = env[KEYCHAIN_SWITCH] ?? envFile.values[KEYCHAIN_SWITCH] ?? "";
+  const value = env[KEYCHAIN_SWITCH] ?? envFile.dotenv?.values[KEYCHAIN_SWITCH] ?? "";
   return ["0", "false", "no", "off"].includes(value.trim().toLowerCase());
 }
 
 /**
  * Resolve each credential without validating it, so `auth` and `config show` work while credentials
- * are still incomplete. Precedence: overrides > process env > nearest `.env` > keychain.
+ * are still incomplete. Precedence: overrides > process env > the working folder's `.env` > keychain.
  */
 export function resolveCredentials(overrides: Partial<AtlassianConfig> = {}, options: ResolveConfigOptions = {}): CredentialResolution {
   const cwd = resolve(options.cwd ?? process.cwd());
   const env = options.env ?? process.env;
   const envFile = readEnvFiles(cwd);
-  const pick = picker(env, envFile);
+  const dotenvAutoloaded = options.dotenvAutoloaded ?? bunLoadedDotenv();
+  const pick = picker(env, envFile, dotenvAutoloaded);
   const keychainValues = options.keychainValues ?? {};
 
   const values: Record<string, string | undefined> = {};
@@ -235,7 +281,14 @@ export function resolveCredentials(overrides: Partial<AtlassianConfig> = {}, opt
     values[key] = undefined;
     sources[key] = "missing";
   }
-  return { values, sources, keychain: options.keychain ?? { status: "disabled" }, envFiles: envFile.files, cwd };
+  return {
+    values,
+    sources,
+    keychain: options.keychain ?? { status: "disabled" },
+    envFiles: envFile.dotenv === undefined ? [] : [envFile.dotenv.file],
+    cwd,
+    dotenvAutoloaded,
+  };
 }
 
 /**
@@ -251,7 +304,7 @@ export function resolveConfig(overrides: Partial<AtlassianConfig> = {}, options:
   const endpointError = envFileEndpointError(credentials);
   if (endpointError !== undefined) throw endpointError;
   const env = options.env ?? process.env;
-  const pick = picker(env, readEnvFiles(credentials.cwd));
+  const pick = picker(env, readEnvFiles(credentials.cwd), credentials.dotenvAutoloaded);
   const config = AtlassianConfigSchema.parse({
     siteUrl: credentials.values.ATLASSIAN_SITE_URL ?? "",
     email: credentials.values.ATLASSIAN_EMAIL ?? "",
@@ -288,7 +341,7 @@ async function readKeychain(options: LoadConfigOptions): Promise<{ keychainValue
   if (options.secretStore === null || keychainDisabled(env, envFile)) {
     return { keychainValues: {}, keychain: { status: "disabled" } };
   }
-  const pick = picker(env, envFile);
+  const pick = picker(env, envFile, options.dotenvAutoloaded ?? bunLoadedDotenv());
   const overrides = options.overrides ?? {};
   const missing = CREDENTIAL_KEYS.filter((key) => overrideFor(key, overrides) === undefined && pick(key) === undefined);
   if (missing.length === 0) return { keychainValues: {}, keychain: { status: "ok" } };
@@ -300,42 +353,44 @@ async function readKeychain(options: LoadConfigOptions): Promise<{ keychainValue
   };
 }
 
-/** Only this toolkit's keys from `<cwd>/.env`. Parent folders are not searched, and nothing is copied into `process.env`. */
+/**
+ * Only this toolkit's keys from `<cwd>/.env`. Parent folders are not searched, and nothing is copied
+ * into `process.env`. The folder's other dotenv files are read only to label values Bun loaded.
+ */
 function readEnvFiles(cwd: string): EnvFileData {
-  const file = join(cwd, ".env");
-  const files = existsSync(file) ? [file] : [];
-  const values: Env = {};
-  const sources: Record<string, string> = {};
-  for (const path of files) {
-    for (const [key, value] of Object.entries(parseEnvFile(path))) {
-      values[key] = value;
-      sources[key] = path;
-    }
+  const bunLoaded: DotenvFile[] = [];
+  for (const name of BUN_DOTENV_FILES) {
+    const file = join(cwd, name);
+    if (!existsSync(file)) continue;
+    const text = readText(file).replace(/\r\n?/g, "\n");
+    bunLoaded.push({ file, values: parseEnvText(text), setsEndpoint: SETS_ENDPOINT.test(text) });
   }
-  const autoloaded = BUN_AUTOLOADED_ENV_FILES.map((name) => join(cwd, name))
-    .filter((path) => existsSync(path))
-    .map((path) => ({ file: path, values: parseEnvFile(path) }));
-  return { files, values, sources, autoloaded };
+  const dotenvPath = join(cwd, ".env");
+  return { dotenv: bunLoaded.find((entry) => entry.file === dotenvPath), bunLoaded };
 }
 
-function parseEnvFile(path: string): Env {
-  let text: string;
+function readText(path: string): string {
   try {
-    text = readFileSync(path, "utf8");
+    return readFileSync(path, "utf8");
   } catch {
-    return {};
+    return "";
   }
+}
+
+/** One `KEY=value` per line; `export`, `#` comments, and single, double, or backtick quotes are handled. */
+function parseEnvText(text: string): Env {
   const values: Env = {};
-  for (const rawLine of text.split(/\r?\n/)) {
+  for (const rawLine of text.split("\n")) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const unexported = line.startsWith("export ") ? line.slice("export ".length).trim() : line;
+    const unexported = line.replace(/^export\s+/, "");
     const equals = unexported.indexOf("=");
     if (equals <= 0) continue;
     const key = unexported.slice(0, equals).trim();
     if (!ENV_FILE_KEYS.includes(key)) continue;
     let value = unexported.slice(equals + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    const quote = value[0];
+    if (value.length >= 2 && (quote === '"' || quote === "'" || quote === "`") && value.endsWith(quote)) {
       value = value.slice(1, -1);
     } else {
       const comment = value.indexOf(" #");
