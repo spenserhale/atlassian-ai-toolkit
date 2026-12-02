@@ -12,7 +12,7 @@ interface AuthMigrateFlags {
 
 export const authMigrateCommand = buildCommand({
   docs: {
-    brief: "Copy plaintext credentials from .env files into the keychain",
+    brief: "Copy plaintext credentials from ./.env into the keychain",
     fullDescription:
       "Stores every credential whose active source is a .env file in the OS keychain, skipping keys " +
       "already there unless --overwrite. Process-environment values (op run, CI) are left alone. " +
@@ -34,7 +34,7 @@ export const authMigrateCommand = buildCommand({
       emit(result, flags.json, () =>
         [
           ...(result.credentials.length === 0
-            ? ["nothing to migrate: no credentials come from .env files"]
+            ? ["nothing to migrate: no credentials come from ./.env"]
             : result.credentials.map((row) => `${row.action} ${row.key} (from ${row.from})`)),
           ...(result.clean_up.length > 0
             ? [

@@ -3,6 +3,7 @@ import {
   AtlassianConfigError,
   AtlassianError,
   AtlassianFieldError,
+  AtlassianMissingCredentialsError,
   AtlassianNotFoundError,
   AtlassianRateLimitError,
 } from "@atlassian-ai-toolkit/sdk";
@@ -29,7 +30,12 @@ const CODE_HINTS: Record<string, (details: Record<string, unknown>) => string> =
   comment_not_on_screen: ({ issue }) => `Move ${String(issue)} without a comment, then run \`jira comment add ${String(issue)}\`.`,
 };
 
+/** The keychain comes first: it is the preferred place for credentials. */
+export const MISSING_CREDENTIALS_HINT =
+  "Run `atlassian auth set atlassian` to store them in the OS keychain (preferred), put them in a .env file in this folder, or export them.";
+
 function hintFor(err: unknown): string | undefined {
+  if (err instanceof AtlassianMissingCredentialsError) return MISSING_CREDENTIALS_HINT;
   if (err instanceof UsageError || err instanceof AtlassianConfigError) return err.hint;
   return err instanceof AtlassianFieldError ? CODE_HINTS[err.code]?.(err.details as Record<string, unknown>) : undefined;
 }
@@ -93,4 +99,15 @@ export async function runCommand(json: boolean, body: () => Promise<void>): Prom
   } catch (err) {
     handleError(err, json);
   }
+}
+
+/**
+ * The plain-text failure path for commands that predate runCommand: the message and hint on stderr,
+ * and the same exit codes, so a config error still exits 3.
+ */
+export function failPlain(err: unknown): never {
+  console.error(`error: ${err instanceof Error ? err.message : err}`);
+  const hint = hintFor(err);
+  if (hint) console.error(`hint: ${hint}`);
+  process.exit(exitCodeFor(err));
 }

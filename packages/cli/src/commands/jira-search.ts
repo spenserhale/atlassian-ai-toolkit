@@ -1,5 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import { AtlassianClient, loadConfig } from "@atlassian-ai-toolkit/sdk";
+import { failPlain } from "../errors.js";
 import type { JiraIssue } from "@atlassian-ai-toolkit/sdk";
 
 interface SearchFlags {
@@ -58,8 +59,7 @@ export const jiraSearchCommand = buildCommand({
       const text = [summary, ...result.issues.map(formatIssue)].join("\n");
       console.log(flags.json ? JSON.stringify(result, null, 2) : text);
     } catch (err) {
-      console.error(`error: ${err instanceof Error ? err.message : err}`);
-      process.exit(1);
+      failPlain(err);
     }
   },
 });

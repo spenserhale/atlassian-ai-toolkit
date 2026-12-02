@@ -1,6 +1,6 @@
 export { AtlassianClient, JIRA_SPRINT_ISSUE_MOVE_LIMIT } from "./client.js";
 export type { JiraAttachmentUpload } from "./client.js";
-export { loadConfig, loadCredentials, redactedConfig, resolveConfig, resolveCredentials } from "./config.js";
+export { envFileEndpointError, loadConfig, loadCredentials, redactedConfig, resolveConfig, resolveCredentials } from "./config.js";
 export type {
   CredentialResolution,
   Env,
@@ -69,6 +69,7 @@ export {
   AtlassianConfigError,
   AtlassianError,
   AtlassianFieldError,
+  AtlassianMissingCredentialsError,
   AtlassianNotFoundError,
   AtlassianRateLimitError,
 } from "./errors.js";

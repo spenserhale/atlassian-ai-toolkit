@@ -1,5 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import { AtlassianClient, loadConfig } from "@atlassian-ai-toolkit/sdk";
+import { failPlain } from "../errors.js";
 
 interface GetFlags {
   readonly json: boolean;
@@ -36,8 +37,7 @@ export const jiraGetCommand = buildCommand({
       console.log(`id: ${issue.id}`);
       if (typeof issue.fields?.summary === "string") console.log(`summary: ${issue.fields.summary}`);
     } catch (err) {
-      console.error(`error: ${err instanceof Error ? err.message : err}`);
-      process.exit(1);
+      failPlain(err);
     }
   },
 });

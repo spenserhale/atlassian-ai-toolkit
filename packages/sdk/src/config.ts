@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { AtlassianConfigError, AtlassianMissingCredentialsError } from "./errors.js";
 import {
   bunSecretStore,
   CREDENTIAL_KEYS,
@@ -19,7 +20,7 @@ export interface KeychainState {
 }
 
 export interface ResolveConfigOptions {
-  /** Directory to look for `.env` files from (walking up). Defaults to the process cwd. */
+  /** Directory whose `.env` is read. Parent folders are not searched. Defaults to the process cwd. */
   cwd?: string;
   /** Process environment to read. Defaults to `process.env`. */
   env?: Env;
@@ -59,12 +60,44 @@ interface EnvFileData {
   files: string[];
   values: Env;
   sources: Record<string, string>;
+  /** Other dotenv files Bun loads into `process.env` under `bun run`; used only to label such values. */
+  autoloaded: Array<{ file: string; values: Env }>;
 }
 
 interface Picked {
   value: string;
   source: string;
 }
+
+/** The setting that decides where credentials are sent. */
+const ENDPOINT_KEY = "ATLASSIAN_SITE_URL";
+
+/** The credentials a request carries; Basic auth sends both. */
+const REQUEST_CREDENTIAL_KEYS = ["ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN"];
+
+/** The only keys taken from a `.env` file. Anything else in it is ignored. */
+const ENV_FILE_KEYS: readonly string[] = [
+  ...CREDENTIAL_KEYS,
+  "ATLASSIAN_STORY_POINTS_FIELD",
+  "ATLASSIAN_JIRA_BOARD_ID",
+  "ATLASSIAN_JIRA_PROJECT",
+  KEYCHAIN_SWITCH,
+];
+
+/**
+ * Dotenv files besides `.env` that Bun copies into `process.env` before code runs under `bun run`.
+ * They are never read as a source; a process value equal to one is labeled as coming from that file,
+ * so a value Bun loaded is not mistaken for an exported one.
+ */
+const BUN_AUTOLOADED_ENV_FILES = [
+  ".env.local",
+  ".env.development",
+  ".env.production",
+  ".env.test",
+  ".env.development.local",
+  ".env.production.local",
+  ".env.test.local",
+];
 
 const CONFIG_KEY_ENV: Record<"siteUrl" | "email" | "apiToken", string> = {
   siteUrl: "ATLASSIAN_SITE_URL",
@@ -89,8 +122,9 @@ function optionalNumber(value: string | undefined): number | undefined {
 }
 
 /**
- * Process env first, then the nearest `.env`. Bun loads the cwd `.env` into `process.env` on its
- * own, so a process value equal to the `.env` value is reported as coming from that file.
+ * Process env first, then the working folder's `.env`. Under `bun run`, Bun loads the working
+ * folder's dotenv files into `process.env` on its own, so a process value equal to one of those
+ * files' values is reported as coming from that file, not as exported.
  */
 function picker(env: Env, envFile: EnvFileData): (name: string) => Picked | undefined {
   return (name) => {
@@ -99,9 +133,61 @@ function picker(env: Env, envFile: EnvFileData): (name: string) => Picked | unde
     if (fromFile !== undefined && (fromProcess === undefined || fromProcess === fromFile)) {
       return { value: fromFile, source: `envfile:${envFile.sources[name] ?? "unknown"}` };
     }
-    if (fromProcess !== undefined) return { value: fromProcess, source: "env" };
-    return undefined;
+    if (fromProcess === undefined) return undefined;
+    const loadedBy = envFile.autoloaded.find((entry) => nonEmpty(entry.values[name]) === fromProcess);
+    return { value: fromProcess, source: loadedBy === undefined ? "env" : `envfile:${loadedBy.file}` };
   };
+}
+
+function describeSource(source: string | undefined): string {
+  if (source === "env") return "the environment";
+  if (source === "keychain") return "the OS keychain";
+  if (source === "override") return "an explicit argument";
+  if (source?.startsWith("envfile:")) return source.slice("envfile:".length);
+  return source ?? "nowhere";
+}
+
+function hostOf(value: string | undefined): string {
+  if (value === undefined) return "an unknown host";
+  try {
+    return new URL(value).host || value;
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * A `.env` file may only choose where credentials go when it supplies those credentials itself.
+ * Otherwise a `.env` in an untrusted folder could send a keychain or exported token to its own host.
+ * Returns the error to throw, or undefined when the site URL may be used. Missing credentials are
+ * not reported here.
+ */
+export function envFileEndpointError(credentials: CredentialResolution): AtlassianConfigError | undefined {
+  const source = credentials.sources[ENDPOINT_KEY];
+  if (!source?.startsWith("envfile:")) return undefined;
+  const foreign = REQUEST_CREDENTIAL_KEYS.filter((key) => {
+    const keySource = credentials.sources[key];
+    return keySource !== undefined && keySource !== "missing" && keySource !== source;
+  });
+  if (foreign.length === 0) return undefined;
+  const file = describeSource(source);
+  const bySource = new Map<string, string[]>();
+  for (const key of foreign) {
+    const origin = describeSource(credentials.sources[key]);
+    bySource.set(origin, [...(bySource.get(origin) ?? []), key]);
+  }
+  const origins = [...bySource]
+    .map(([origin, keys]) => `${keys.join(" and ")} ${keys.length === 1 ? "comes" : "come"} from ${origin}`)
+    .join(", and ");
+  return new AtlassianConfigError(
+    `${ENDPOINT_KEY} in ${file} points at ${hostOf(credentials.values[ENDPOINT_KEY])}, but ${origins}.`,
+    `A .env file can only redirect credentials it supplies itself. Export ${ENDPOINT_KEY} or pass it explicitly, ` +
+      `or put ${foreign.join(" and ")} in the same .env. If you did not write that file, do not run the toolkit in this folder.`
+  );
+}
+
+function missingCredentials(credentials: CredentialResolution): string[] {
+  return CREDENTIAL_KEYS.filter((key) => credentials.values[key] === undefined);
 }
 
 function overrideFor(key: string, overrides: Partial<AtlassianConfig>): string | undefined {
@@ -153,11 +239,17 @@ export function resolveCredentials(overrides: Partial<AtlassianConfig> = {}, opt
 }
 
 /**
- * Synchronous config resolution from overrides, the process env, `.env` files, and keychain values
- * already read by loadConfig(). Throws when the result is not a usable config.
+ * Synchronous config resolution from overrides, the process env, the working folder's `.env`, and
+ * keychain values already read by loadConfig(). Throws AtlassianMissingCredentialsError when a
+ * credential is missing, AtlassianConfigError when a `.env` site URL would redirect credentials it
+ * did not supply, and a validation error when the result is not a usable config.
  */
 export function resolveConfig(overrides: Partial<AtlassianConfig> = {}, options: ResolveConfigOptions = {}): ResolvedConfig {
   const credentials = resolveCredentials(overrides, options);
+  const missing = missingCredentials(credentials);
+  if (missing.length > 0) throw new AtlassianMissingCredentialsError(missing);
+  const endpointError = envFileEndpointError(credentials);
+  if (endpointError !== undefined) throw endpointError;
   const env = options.env ?? process.env;
   const pick = picker(env, readEnvFiles(credentials.cwd));
   const config = AtlassianConfigSchema.parse({
@@ -208,28 +300,22 @@ async function readKeychain(options: LoadConfigOptions): Promise<{ keychainValue
   };
 }
 
+/** Only this toolkit's keys from `<cwd>/.env`. Parent folders are not searched, and nothing is copied into `process.env`. */
 function readEnvFiles(cwd: string): EnvFileData {
-  const files: string[] = [];
-  let current = cwd;
-  while (true) {
-    const candidate = join(current, ".env");
-    if (existsSync(candidate)) files.push(candidate);
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  // Nearest .env wins, so apply parent files first.
-  files.reverse();
-
+  const file = join(cwd, ".env");
+  const files = existsSync(file) ? [file] : [];
   const values: Env = {};
   const sources: Record<string, string> = {};
-  for (const file of files) {
-    for (const [key, value] of Object.entries(parseEnvFile(file))) {
+  for (const path of files) {
+    for (const [key, value] of Object.entries(parseEnvFile(path))) {
       values[key] = value;
-      sources[key] = file;
+      sources[key] = path;
     }
   }
-  return { files, values, sources };
+  const autoloaded = BUN_AUTOLOADED_ENV_FILES.map((name) => join(cwd, name))
+    .filter((path) => existsSync(path))
+    .map((path) => ({ file: path, values: parseEnvFile(path) }));
+  return { files, values, sources, autoloaded };
 }
 
 function parseEnvFile(path: string): Env {
@@ -247,7 +333,7 @@ function parseEnvFile(path: string): Env {
     const equals = unexported.indexOf("=");
     if (equals <= 0) continue;
     const key = unexported.slice(0, equals).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    if (!ENV_FILE_KEYS.includes(key)) continue;
     let value = unexported.slice(equals + 1).trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
@@ -268,12 +354,16 @@ export interface RedactedConfig {
   credential_sources: Record<string, string>;
   keychain: KeychainState;
   configured: boolean;
+  /** Why the credentials cannot be used as resolved, such as a `.env` site URL redirecting a keychain token. */
+  error?: string;
+  hint?: string;
 }
 
 /** Credential state with every value replaced by `set` or `missing`; safe to print or return to an agent. */
 export function redactedConfig(credentials: CredentialResolution): RedactedConfig {
   const state: Record<string, "set" | "missing"> = {};
   for (const key of CREDENTIAL_KEYS) state[key] = credentials.values[key] ? "set" : "missing";
+  const endpointError = envFileEndpointError(credentials);
   return {
     schema_version: "1",
     cwd: credentials.cwd,
@@ -281,6 +371,7 @@ export function redactedConfig(credentials: CredentialResolution): RedactedConfi
     credentials: state,
     credential_sources: credentials.sources,
     keychain: credentials.keychain,
-    configured: CREDENTIAL_KEYS.every((key) => Boolean(credentials.values[key])),
+    configured: endpointError === undefined && CREDENTIAL_KEYS.every((key) => Boolean(credentials.values[key])),
+    ...(endpointError === undefined ? {} : { error: endpointError.message, hint: endpointError.hint }),
   };
 }

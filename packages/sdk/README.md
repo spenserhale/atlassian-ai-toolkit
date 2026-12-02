@@ -34,7 +34,8 @@ const jira = new AtlassianClient({
   apiToken: process.env.ATLASSIAN_API_TOKEN ?? "",
 });
 
-// Or from ATLASSIAN_SITE_URL, ATLASSIAN_EMAIL, and ATLASSIAN_API_TOKEN: env, then .env, then, on Bun, the OS keychain
+// Or from ATLASSIAN_SITE_URL, ATLASSIAN_EMAIL, and ATLASSIAN_API_TOKEN: env, then ./.env, then, on Bun, the OS keychain.
+// A site URL from ./.env is refused (AtlassianConfigError) unless that file also supplies both credentials.
 const fromEnv = new AtlassianClient(await loadConfig());
 ```
 
@@ -95,3 +96,6 @@ previewJiraComment("PROJ-123", { body: "# Hi" }); // the payload, with no client
 
 Every error extends `AtlassianError` (`code`, `statusCode`, `details`): `AtlassianFieldError`,
 `AtlassianAuthError`, `AtlassianNotFoundError`, `AtlassianRateLimitError`, and `AtlassianConfigError`.
+`loadConfig()` throws `AtlassianMissingCredentialsError` (a config error with `missing`, the env var
+names) when a credential is missing, and `AtlassianConfigError` when a site URL from `./.env` would
+send credentials that came from somewhere else.

@@ -8,12 +8,12 @@
   "scripts": {
     "dev": "bun run src/bin.ts",
     "build": "bun build ./src/bin.ts --outdir ./dist --target node",
-    "build:binary": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --outfile ./dist/atlassian",
-    "build:darwin-arm64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=bun-darwin-arm64 --outfile ./dist/atlassian-darwin-arm64",
-    "build:darwin-x64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=bun-darwin-x64 --outfile ./dist/atlassian-darwin-x64",
-    "build:linux-arm64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=bun-linux-arm64 --outfile ./dist/atlassian-linux-arm64",
-    "build:linux-x64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=bun-linux-x64 --outfile ./dist/atlassian-linux-x64",
-    "build:windows-x64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --minify --target=bun-windows-x64 --outfile ./dist/atlassian-windows-x64.exe",
+    "build:binary": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --outfile ./dist/atlassian",
+    "build:darwin-arm64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target=bun-darwin-arm64 --outfile ./dist/atlassian-darwin-arm64",
+    "build:darwin-x64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target=bun-darwin-x64 --outfile ./dist/atlassian-darwin-x64",
+    "build:linux-arm64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target=bun-linux-arm64 --outfile ./dist/atlassian-linux-arm64",
+    "build:linux-x64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target=bun-linux-x64 --outfile ./dist/atlassian-linux-x64",
+    "build:windows-x64": "bun build ./src/bin.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --minify --target=bun-windows-x64 --outfile ./dist/atlassian-windows-x64.exe",
     "test": "bun test",
     "lint": "tsc --noEmit"
   },

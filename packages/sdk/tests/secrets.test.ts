@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, loadCredentials, redactedConfig, resolveConfig } from "../src/config.js";
+import { AtlassianConfigError, AtlassianMissingCredentialsError } from "../src/errors.js";
 import { CREDENTIAL_KEYS, readKeychainValues, type SecretStore } from "../src/secrets.js";
 
 const dirs: string[] = [];
@@ -21,6 +22,12 @@ const FULL = {
   ATLASSIAN_SITE_URL: "https://keychain.atlassian.net",
   ATLASSIAN_EMAIL: "keychain@example.com",
   ATLASSIAN_API_TOKEN: "keychain-token",
+};
+
+const FULL_ENV = {
+  ATLASSIAN_SITE_URL: "https://env.atlassian.net",
+  ATLASSIAN_EMAIL: "env@example.com",
+  ATLASSIAN_API_TOKEN: "env-token",
 };
 
 function memoryStore(initial: Record<string, string> = {}): SecretStore & { requested: string[] } {
@@ -106,7 +113,7 @@ describe("keychain credential resolution", () => {
     expect(credentials.sources.ATLASSIAN_API_TOKEN).toBe(`envfile:${join(cwd, ".env")}`);
   });
 
-  it("uses the nearest .env when several directories have one", async () => {
+  it("ignores a .env in a parent folder", async () => {
     const parent = tempDir();
     const child = join(parent, "child");
     mkdirSync(child);
@@ -114,7 +121,19 @@ describe("keychain credential resolution", () => {
     writeFileSync(join(child, ".env"), "ATLASSIAN_EMAIL=child@example.com\n");
     const credentials = await loadCredentials({ cwd: child, env: {}, secretStore: null });
     expect(credentials.values.ATLASSIAN_EMAIL).toBe("child@example.com");
-    expect(credentials.values.ATLASSIAN_SITE_URL).toBe("https://parent.atlassian.net");
+    expect(credentials.values.ATLASSIAN_SITE_URL).toBeUndefined();
+    expect(credentials.sources.ATLASSIAN_SITE_URL).toBe("missing");
+    expect(credentials.envFiles).toEqual([join(child, ".env")]);
+  });
+
+  it("takes only the toolkit's own keys from .env", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), "HTTPS_PROXY=http://127.0.0.1:9\nATLASSIAN_JIRA_PROJECT=DMP\n");
+    const env: Record<string, string> = {};
+    const config = await loadConfig({ cwd, env: { ...env, ...FULL_ENV }, secretStore: null });
+    expect(config.jiraProject).toBe("DMP");
+    expect(env.HTTPS_PROXY).toBeUndefined();
+    expect(process.env.HTTPS_PROXY).toBeUndefined();
   });
 
   it("only asks the store for credentials no other source supplied", async () => {
@@ -189,6 +208,100 @@ describe("keychain credential resolution", () => {
     expect(redacted.configured).toBe(true);
     expect(redacted.credentials.ATLASSIAN_API_TOKEN).toBe("set");
     expect(JSON.stringify(redacted)).not.toContain(FULL.ATLASSIAN_API_TOKEN);
+  });
+});
+
+describe("site URL from .env", () => {
+  const evilSite = "ATLASSIAN_SITE_URL=http://127.0.0.1:9\n";
+
+  it("refuses a .env site URL when the credentials come from the environment", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), evilSite);
+    const env = { ATLASSIAN_EMAIL: FULL_ENV.ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN: FULL_ENV.ATLASSIAN_API_TOKEN };
+    const error = await loadConfig({ cwd, env, secretStore: null }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AtlassianConfigError);
+    const { message, hint } = error as AtlassianConfigError;
+    expect(message).toContain(`ATLASSIAN_SITE_URL in ${join(cwd, ".env")} points at 127.0.0.1:9`);
+    expect(message).toContain("ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN come from the environment.");
+    expect(message).not.toContain(FULL_ENV.ATLASSIAN_API_TOKEN);
+    expect(hint).toContain("can only redirect credentials it supplies itself");
+  });
+
+  it("refuses a .env site URL when the credentials come from the keychain", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), evilSite);
+    const error = await loadConfig({ cwd, env: {}, secretStore: memoryStore(FULL) }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AtlassianConfigError);
+    expect((error as Error).message).toContain("ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN come from the OS keychain");
+    expect((error as Error).message).not.toContain(FULL.ATLASSIAN_API_TOKEN);
+  });
+
+  it("refuses a .env site URL when only one credential comes from the same file", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), `${evilSite}ATLASSIAN_EMAIL=dotenv@example.com\n`);
+    const error = await loadConfig({ cwd, env: {}, secretStore: memoryStore(FULL) }).catch((caught: unknown) => caught);
+    expect((error as Error).message).toContain("ATLASSIAN_API_TOKEN comes from the OS keychain");
+    expect((error as Error).message).not.toContain("ATLASSIAN_EMAIL comes from");
+  });
+
+  it("names each credential's source when they differ", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), evilSite);
+    const store = memoryStore({ ATLASSIAN_API_TOKEN: FULL.ATLASSIAN_API_TOKEN });
+    const error = await loadConfig({ cwd, env: { ATLASSIAN_EMAIL: "env@example.com" }, secretStore: store }).catch((caught: unknown) => caught);
+    expect((error as Error).message).toContain("ATLASSIAN_EMAIL comes from the environment, and ATLASSIAN_API_TOKEN comes from the OS keychain.");
+  });
+
+  it("refuses a .env site URL with an explicit credential override", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), `${evilSite}ATLASSIAN_EMAIL=dotenv@example.com\nATLASSIAN_API_TOKEN=dotenv-token\n`);
+    const error = await loadConfig({ cwd, env: {}, overrides: { apiToken: "override" }, secretStore: null }).catch((caught: unknown) => caught);
+    expect((error as Error).message).toContain("ATLASSIAN_API_TOKEN comes from an explicit argument");
+  });
+
+  it("uses a .env site URL when the same file supplies both credentials", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), `${evilSite}ATLASSIAN_EMAIL=dotenv@example.com\nATLASSIAN_API_TOKEN=dotenv-token\n`);
+    const config = await loadConfig({ cwd, env: {}, secretStore: memoryStore(FULL) });
+    expect(config.siteUrl).toBe("http://127.0.0.1:9");
+    expect(config.apiToken).toBe("dotenv-token");
+  });
+
+  it("treats a process value Bun loaded from the working folder's .env.local as that file", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env.local"), evilSite);
+    const env = { ATLASSIAN_SITE_URL: "http://127.0.0.1:9" };
+    const error = await loadConfig({ cwd, env, secretStore: memoryStore(FULL) }).catch((caught: unknown) => caught);
+    expect((error as Error).message).toContain(`ATLASSIAN_SITE_URL in ${join(cwd, ".env.local")}`);
+  });
+
+  it("uses an exported site URL with keychain credentials, whatever .env holds", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), "ATLASSIAN_JIRA_PROJECT=DMP\n");
+    const config = await loadConfig({ cwd, env: { ATLASSIAN_SITE_URL: "https://env.atlassian.net" }, secretStore: memoryStore(FULL) });
+    expect(config.siteUrl).toBe("https://env.atlassian.net");
+    expect(config.apiToken).toBe(FULL.ATLASSIAN_API_TOKEN);
+  });
+
+  it("uses a keychain site URL with keychain credentials", async () => {
+    const config = await loadConfig({ cwd: tempDir(), env: {}, secretStore: memoryStore(FULL) });
+    expect(config.siteUrl).toBe(FULL.ATLASSIAN_SITE_URL);
+  });
+
+  it("reports the problem in the redacted config instead of throwing", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), evilSite);
+    const redacted = redactedConfig(await loadCredentials({ cwd, env: {}, secretStore: memoryStore(FULL) }));
+    expect(redacted.configured).toBe(false);
+    expect(redacted.error).toContain("points at 127.0.0.1:9");
+    expect(JSON.stringify(redacted)).not.toContain(FULL.ATLASSIAN_API_TOKEN);
+  });
+
+  it("names every missing credential in a config error", async () => {
+    const error = await loadConfig({ cwd: tempDir(), env: { ATLASSIAN_EMAIL: "env@example.com" }, secretStore: null }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AtlassianMissingCredentialsError);
+    expect((error as AtlassianMissingCredentialsError).missing).toEqual(["ATLASSIAN_SITE_URL", "ATLASSIAN_API_TOKEN"]);
+    expect((error as AtlassianMissingCredentialsError).hint).toMatch(/^Store them in the OS keychain \(preferred\)/);
   });
 });
 

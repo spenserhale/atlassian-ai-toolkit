@@ -1,5 +1,6 @@
 import { buildCommand } from "@stricli/core";
 import { AtlassianClient, loadConfig } from "@atlassian-ai-toolkit/sdk";
+import { failPlain } from "../errors.js";
 
 interface DeleteFlags {
   readonly confirm?: string;
@@ -81,8 +82,7 @@ export const confluenceDeleteCommand = buildCommand({
       const result = { status: flags.purge ? "purged" : "trashed", page: { id: page.id, title: page.title } };
       console.log(flags.json ? JSON.stringify(result, null, 2) : `status: ${result.status}\npage: ${page.id}`);
     } catch (err) {
-      console.error(`error: ${err instanceof Error ? err.message : err}`);
-      process.exit(1);
+      failPlain(err);
     }
   },
 });

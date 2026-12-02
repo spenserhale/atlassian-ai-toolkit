@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import { buildCommand, buildRouteMap } from "@stricli/core";
 import { AtlassianClient, loadConfig } from "@atlassian-ai-toolkit/sdk";
+import { failPlain } from "../errors.js";
 
 interface UploadFlags {
   readonly comment?: string;
@@ -120,8 +121,7 @@ export const uploadCommand = buildCommand({
         if (attachment.links) console.log(`attachment_links: ${JSON.stringify(attachment.links)}`);
       }
     } catch (err) {
-      console.error(`error: ${err instanceof Error ? err.message : err}`);
-      process.exit(1);
+      failPlain(err);
     }
   },
 });

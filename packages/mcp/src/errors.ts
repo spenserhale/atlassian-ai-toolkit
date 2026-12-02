@@ -1,6 +1,6 @@
 import { UserError } from "fastmcp";
 import type { FastMCP } from "fastmcp";
-import { AtlassianError } from "@atlassian-ai-toolkit/sdk";
+import { AtlassianConfigError, AtlassianError, AtlassianMissingCredentialsError } from "@atlassian-ai-toolkit/sdk";
 
 /** What to call next, by SDK error code. The SDK is also used without this server, so its own messages name no tool. */
 const CODE_HINTS: Record<string, string> = {
@@ -8,6 +8,16 @@ const CODE_HINTS: Record<string, string> = {
   field_not_on_screen: "Set those fields with jira_edit_issue instead.",
   comment_not_on_screen: "Move the issue without a comment, then use jira_add_comment.",
 };
+
+/** The keychain comes first: it is the preferred place for credentials. This server has no tool that writes them. */
+const MISSING_CREDENTIALS_HINT =
+  "Store them in the OS keychain with `atlassian auth set atlassian` (preferred), put them in a .env file in the server's working folder, or set them in the MCP client's env block.";
+
+function hintFor(err: AtlassianError): string | undefined {
+  if (err instanceof AtlassianMissingCredentialsError) return MISSING_CREDENTIALS_HINT;
+  if (err instanceof AtlassianConfigError) return err.hint;
+  return CODE_HINTS[err.code];
+}
 
 /**
  * Rethrows an SDK error as a FastMCP UserError. FastMCP returns a UserError's extras as
@@ -18,7 +28,7 @@ export function toToolError(err: unknown): unknown {
   if (!(err instanceof AtlassianError)) return err;
   const extras: Record<string, unknown> = { status: "error", code: err.code };
   if (err.details !== undefined) extras.details = err.details;
-  const hint = CODE_HINTS[err.code];
+  const hint = hintFor(err);
   if (hint !== undefined) extras.hint = hint;
   return new UserError(err.message, extras);
 }

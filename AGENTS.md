@@ -20,7 +20,7 @@ bun run dev:cli -- --help
 bun run dev:mcp
 ```
 
-Config: store `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` in the OS keychain with `bun run dev:cli -- auth set atlassian`, or copy `.env.example` to `.env`. Precedence is process env > nearest `.env` > keychain; `ATLASSIAN_KEYCHAIN=0` skips the keychain. See `docs/guides/configuration.md`.
+Config: store `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` in the OS keychain with `bun run dev:cli -- auth set atlassian`, or copy `.env.example` to `.env` in the folder you run from (parent folders are not read; a `.env` site URL only applies to credentials from the same file). Precedence is process env > `./.env` > keychain; `ATLASSIAN_KEYCHAIN=0` skips the keychain. See `docs/guides/configuration.md`.
 
 ## Repo Layout
 

@@ -2,12 +2,14 @@ import { buildCommand, buildRouteMap } from "@stricli/core";
 import {
   AtlassianAuthError,
   AtlassianClient,
+  AtlassianConfigError,
   AtlassianError,
   AtlassianNotFoundError,
   AtlassianRateLimitError,
   JIRA_SPRINT_ISSUE_MOVE_LIMIT,
   loadConfig,
 } from "@atlassian-ai-toolkit/sdk";
+import { errorPayload, exitCodeFor } from "../errors.js";
 import type {
   JiraIssue,
   JiraSprintIssueMoveResult,
@@ -173,6 +175,7 @@ function planBatches(issueKeys: readonly string[]): number {
 }
 
 function errorCode(err: unknown): string {
+  if (err instanceof AtlassianConfigError) return "config_error";
   if (err instanceof AtlassianAuthError) return "auth_error";
   if (err instanceof AtlassianNotFoundError) return "not_found";
   if (err instanceof AtlassianRateLimitError) return "rate_limited";
@@ -182,12 +185,14 @@ function errorCode(err: unknown): string {
 
 function handleError(err: unknown, json: boolean): never {
   const message = err instanceof Error ? err.message : String(err);
+  const hint = errorPayload(err).hint as string | undefined;
   if (json) {
-    console.log(JSON.stringify({ status: "error", code: errorCode(err), message }, null, 2));
+    console.log(JSON.stringify({ status: "error", code: errorCode(err), message, ...(hint ? { hint } : {}) }, null, 2));
   } else {
     console.error(`error: ${message}`);
+    if (hint) console.error(`hint: ${hint}`);
   }
-  process.exit(1);
+  process.exit(exitCodeFor(err));
 }
 
 /** Fails the process reporting how much of a rollover landed, without closing the sprint. */

@@ -4,7 +4,7 @@ import type { ConfluenceSearchResult } from "@atlassian-ai-toolkit/sdk";
 import { editOperation } from "../src/commands/confluence-edit.js";
 import { formatCreate, formatEdit, formatPage, formatSearch } from "../src/confluence-format.js";
 import { UsageError, errorPayload, exitCodeFor } from "../src/errors.js";
-import { AtlassianConfigError, AtlassianFieldError } from "@atlassian-ai-toolkit/sdk";
+import { AtlassianConfigError, AtlassianFieldError, AtlassianMissingCredentialsError } from "@atlassian-ai-toolkit/sdk";
 
 setDefaultTimeout(20_000);
 const BIN = resolve(import.meta.dir, "../src/bin.ts");
@@ -142,6 +142,9 @@ describe("error serializer", () => {
     expect(errorPayload(config)).toMatchObject({ code: "config_error", hint: "run auth set", reason: "locked" });
     expect(exitCodeFor(config)).toBe(3);
     expect(exitCodeFor(new UsageError("bad"))).toBe(2);
+    const missing = new AtlassianMissingCredentialsError(["ATLASSIAN_API_TOKEN"]);
+    expect(errorPayload(missing).hint).toMatch(/^Run `atlassian auth set atlassian` to store them in the OS keychain \(preferred\)/);
+    expect(exitCodeFor(missing)).toBe(3);
   });
 });
 

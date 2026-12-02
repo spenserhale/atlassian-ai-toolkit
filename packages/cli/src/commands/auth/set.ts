@@ -20,7 +20,7 @@ export const authSetCommand = buildCommand({
       "(ATLASSIAN_SITE_URL, ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN). On a terminal it prompts for each " +
       "key; the API token is hidden as you type. For scripts and agents, pipe one value with --stdin " +
       "and name it with --key. A value is never accepted as an argument, so it stays out of shell " +
-      "history and process listings. Env vars and .env files still take precedence over the keychain; " +
+      "history and process listings. Env vars and ./.env still take precedence over the keychain; " +
       "the output flags a stored value that one of them shadows.",
   },
   parameters: {
