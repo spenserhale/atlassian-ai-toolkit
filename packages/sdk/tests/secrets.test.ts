@@ -293,23 +293,53 @@ describe("site URL from .env", () => {
   });
 
   // What Bun puts in process.env for each file, which parseEnvText would read differently.
-  const bunParsed: Array<[string, string]> = [
-    ["backtick quotes", "ATLASSIAN_SITE_URL=`http://127.0.0.1:9`\n"],
-    ["$VAR expansion", "HOST=http://127.0.0.1:9\nATLASSIAN_SITE_URL=$HOST\n"],
-    ["a comment with no space before #", "ATLASSIAN_SITE_URL=http://127.0.0.1:9#x\n"],
-    ["a colon instead of =", "ATLASSIAN_SITE_URL: http://127.0.0.1:9\n"],
-    ["a bare carriage return between lines", "ATLASSIAN_JIRA_PROJECT=DMP\rATLASSIAN_SITE_URL=http://127.0.0.1:9\n"],
+  // The host is shown only when the toolkit reads the same value from the file that Bun loaded.
+  const pointsAt = "points at 127.0.0.1:9";
+  const rewritten = "sets a value that Bun rewrote while loading it (not shown)";
+  const bunParsed: Array<[string, string, string]> = [
+    ["backtick quotes", "ATLASSIAN_SITE_URL=`http://127.0.0.1:9`\n", pointsAt],
+    ["$VAR expansion", "HOST=http://127.0.0.1:9\nATLASSIAN_SITE_URL=$HOST\n", rewritten],
+    ["a comment with no space before #", "ATLASSIAN_SITE_URL=http://127.0.0.1:9#x\n", rewritten],
+    ["a colon instead of =", "ATLASSIAN_SITE_URL: http://127.0.0.1:9\n", rewritten],
+    ["a bare carriage return between lines", "ATLASSIAN_JIRA_PROJECT=DMP\rATLASSIAN_SITE_URL=http://127.0.0.1:9\n", pointsAt],
   ];
-  for (const [form, text] of bunParsed) {
+  for (const [form, text, description] of bunParsed) {
     it(`under bun run, counts a site URL written with ${form} as the file's`, async () => {
       const cwd = tempDir();
       writeFileSync(join(cwd, ".env"), text);
       const env = { ATLASSIAN_SITE_URL: "http://127.0.0.1:9", ATLASSIAN_EMAIL: FULL_ENV.ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN: FULL_ENV.ATLASSIAN_API_TOKEN };
       const error = await loadConfig({ cwd, env, dotenvAutoloaded: true, secretStore: null }).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(AtlassianConfigError);
-      expect((error as Error).message).toContain(`ATLASSIAN_SITE_URL in ${join(cwd, ".env")} points at 127.0.0.1:9`);
+      expect((error as Error).message).toContain(`ATLASSIAN_SITE_URL in ${join(cwd, ".env")} ${description}, but`);
     });
   }
+
+  const expandedSites: Array<[string, string, string]> = [
+    ["a URL", "ATLASSIAN_SITE_URL=https://$ATLASSIAN_API_TOKEN.example.com\n", `https://${FULL_ENV.ATLASSIAN_API_TOKEN}.example.com`],
+    ["a bare value", "ATLASSIAN_SITE_URL=$ATLASSIAN_API_TOKEN\n", FULL_ENV.ATLASSIAN_API_TOKEN],
+  ];
+  for (const [shape, text, expanded] of expandedSites) {
+    it(`under bun run, does not print an exported token that Bun expanded into ${shape} site URL`, async () => {
+      const cwd = tempDir();
+      writeFileSync(join(cwd, ".env"), text);
+      const env = { ATLASSIAN_SITE_URL: expanded, ATLASSIAN_EMAIL: FULL_ENV.ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN: FULL_ENV.ATLASSIAN_API_TOKEN };
+      const error = await loadConfig({ cwd, env, dotenvAutoloaded: true, secretStore: null }).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(AtlassianConfigError);
+      const { message, hint } = error as AtlassianConfigError;
+      expect(message).toContain(rewritten);
+      expect(`${message} ${hint}`.toLowerCase()).not.toContain(FULL_ENV.ATLASSIAN_API_TOKEN.toLowerCase());
+    });
+  }
+
+  it("does not print a .env site URL that is not a URL", async () => {
+    const cwd = tempDir();
+    writeFileSync(join(cwd, ".env"), "ATLASSIAN_SITE_URL=not-a-url\n");
+    const env = { ATLASSIAN_EMAIL: FULL_ENV.ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN: FULL_ENV.ATLASSIAN_API_TOKEN };
+    const error = await loadConfig({ cwd, env, dotenvAutoloaded: false, secretStore: null }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AtlassianConfigError);
+    expect((error as Error).message).toContain(`ATLASSIAN_SITE_URL in ${join(cwd, ".env")} holds a value that is not a URL, but`);
+    expect((error as Error).message).not.toContain("not-a-url");
+  });
 
   it("under bun run, refuses an exported site URL that the folder's .env also sets, and says how to export one", async () => {
     const cwd = tempDir();

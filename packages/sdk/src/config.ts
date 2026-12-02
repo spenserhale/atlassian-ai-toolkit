@@ -188,13 +188,24 @@ function describeSource(source: string | undefined): string {
   return source ?? "nowhere";
 }
 
-function hostOf(value: string | undefined): string {
-  if (value === undefined) return "an unknown host";
+/**
+ * Where the refused site URL points, for the error message. Shows the host only when the value is
+ * written out in the file: under `bun run`, Bun expands `$VAR` in dotenv files, so a file can copy an
+ * exported token or any other secret into the site URL, and that value must not be printed. A value
+ * that is not a URL is never printed either.
+ */
+function describeEndpoint(credentials: CredentialResolution, source: string): string {
+  const value = credentials.values[ENDPOINT_KEY];
+  const files = readEnvFiles(credentials.cwd);
+  const written = files.bunLoaded.find((entry) => `envfile:${entry.file}` === source)?.values[ENDPOINT_KEY];
+  if (value === undefined || nonEmpty(written) !== value) return "sets a value that Bun rewrote while loading it (not shown)";
+  let host = "";
   try {
-    return new URL(value).host || value;
+    host = new URL(value).host;
   } catch {
-    return value;
+    // Not a URL.
   }
+  return host === "" ? "holds a value that is not a URL" : `points at ${host}`;
 }
 
 /**
@@ -226,7 +237,7 @@ export function envFileEndpointError(credentials: CredentialResolution): Atlassi
       `to export one, start Bun with --no-env-file or use the standalone binary.`
     : `Export ${ENDPOINT_KEY} or pass it explicitly, or put ${foreign.join(" and ")} in the same .env.`;
   return new AtlassianConfigError(
-    `${ENDPOINT_KEY} in ${file} points at ${hostOf(credentials.values[ENDPOINT_KEY])}, but ${origins}.`,
+    `${ENDPOINT_KEY} in ${file} ${describeEndpoint(credentials, source)}, but ${origins}.`,
     `A .env file can only redirect credentials it supplies itself. ${fixes} If you did not write that file, do not run the toolkit in this folder.`
   );
 }
