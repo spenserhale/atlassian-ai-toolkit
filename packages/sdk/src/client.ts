@@ -7,7 +7,10 @@ import {
   JiraCreateMetaIssueTypePageSchema,
   JiraCreatedIssueSchema,
   JiraIssueEditMetaSchema,
+  JiraIssueLinkSchema,
+  JiraIssueLinkTypeListSchema,
   JiraUserListSchema,
+  JiraUserSchema,
   ConfluenceAttachmentUploadResultSchema,
   ConfluencePageSchema,
   JiraAttachmentListSchema,
@@ -37,6 +40,16 @@ import type {
   JiraIssueCreateInput,
   JiraIssueCreateOptions,
   JiraIssueCreateResult,
+  JiraCurrentSprint,
+  JiraCurrentSprintOptions,
+  JiraCurrentUser,
+  JiraIssueLink,
+  JiraIssueLinkDeleteResult,
+  JiraIssueLinkInput,
+  JiraIssueLinkList,
+  JiraIssueLinkType,
+  JiraIssueLinkWriteOptions,
+  JiraIssueLinkWriteResult,
   JiraUser,
   ConfluenceAttachmentUploadResult,
   ConfluencePage,
@@ -102,6 +115,8 @@ import {
 } from "./confluence-support.js";
 import { buildJiraCommentPayload, jiraCommentText, previewJiraComment, summarizeJiraComment } from "./jira-comments.js";
 import { isJiraUserField, listMissingRequiredJiraFields, planJiraIssueFieldEdits, resolveJiraField } from "./jira-fields.js";
+import { buildJiraIssueLinkPayload, jiraIssueLinkSentence, resolveJiraLinkRelation, summarizeJiraIssueLink } from "./jira-links.js";
+import { selectCurrentJiraSprint } from "./jira-sprints.js";
 import {
   buildJiraTransitionPayload,
   jiraTransitionEdits,
@@ -176,6 +191,36 @@ function editFailureCode(err: unknown): string {
  */
 function looksLikeAccountId(value: string): boolean {
   return /^[0-9a-f]{24}$/i.test(value) || /^[a-z0-9]+:[0-9a-f-]{36}$/i.test(value);
+}
+
+/** Names for the signed-in user in a user field. `currentUser()` is what JQL calls it. */
+const CURRENT_USER_ALIASES = new Set(["me", "@me", "currentuser()"]);
+
+/** True when a user-field value means the signed-in user rather than someone to search for. */
+export function isCurrentUserAlias(value: string): boolean {
+  return CURRENT_USER_ALIASES.has(value.trim().toLowerCase());
+}
+
+/** Link ids, like comment ids, are numbers; anything else, such as `..`, could point a request at another resource. */
+function linkPath(linkId: string): string {
+  if (!/^\d+$/.test(linkId)) {
+    throw new AtlassianFieldError(`"${linkId}" is not a link id; a link id is a number`, "invalid_link_id", { linkId });
+  }
+  return `/rest/api/3/issueLink/${linkId}`;
+}
+
+/** Jira's 404 for an issue does not say which one, which matters when a call reads two. */
+async function namedNotFound<T>(read: Promise<T>, issue: string): Promise<T> {
+  try {
+    return await read;
+  } catch (err) {
+    if (err instanceof AtlassianNotFoundError) throw new AtlassianNotFoundError(`${issue} does not exist, or this account cannot see it`);
+    throw err;
+  }
+}
+
+function sameKey(a: string, b: string): boolean {
+  return a.trim().toUpperCase() === b.trim().toUpperCase();
 }
 
 /** Jira often leaves `errorMessages` empty and names the problem only in the field error map. */
@@ -263,6 +308,14 @@ function roundPoints(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** Jira's agile API takes several sprint states as one comma-separated value. */
+function sprintStateQuery(state: JiraSprintListOptions["state"]): string | undefined {
+  if (state === undefined) return undefined;
+  if (typeof state === "string") return state;
+  const states = [...new Set(state)];
+  return states.length > 0 ? states.join(",") : undefined;
+}
+
 function isDoneIssue(issue: JiraIssue): boolean {
   const status = issue.fields?.status;
   if (typeof status !== "object" || status === null) return false;
@@ -281,6 +334,8 @@ export class AtlassianClient {
   private readonly issueTypeCache = new Map<string, CacheEntry<JiraCreateMetaIssueType[]>>();
   private readonly createMetaCache = new Map<string, CacheEntry<JiraIssueEditMeta>>();
   private readonly spaceCache = new Map<string, ConfluenceSpace>();
+  /** Credentials name one user for the client's whole life, so `me` costs one lookup. */
+  private currentUser: Promise<JiraUser> | undefined;
 
   constructor(config: Partial<AtlassianConfig> & { siteUrl: string; email: string; apiToken: string }) {
     this.config = AtlassianConfigSchema.parse(config);
@@ -693,6 +748,32 @@ export class AtlassianClient {
     return cacheWrite(this.createMetaCache, cacheKey, JiraIssueEditMetaSchema.parse({ fields }));
   }
 
+  /** The user the credentials belong to, looked up once per client. */
+  async getCurrentJiraUser(): Promise<JiraUser> {
+    this.currentUser ??= this.request<unknown>("GET", "/rest/api/3/myself").then((data) => JiraUserSchema.parse(data));
+    try {
+      return await this.currentUser;
+    } catch (err) {
+      // A failed lookup is not remembered, so the next call tries again.
+      this.currentUser = undefined;
+      throw err;
+    }
+  }
+
+  /** Who the credentials sign in as, with the site, for `whoami`. */
+  async whoami(): Promise<JiraCurrentUser> {
+    const user = await this.getCurrentJiraUser();
+    return {
+      accountId: user.accountId,
+      ...(user.displayName !== undefined ? { displayName: user.displayName } : {}),
+      ...(user.emailAddress !== undefined ? { emailAddress: user.emailAddress } : {}),
+      ...(user.timeZone !== undefined ? { timeZone: user.timeZone } : {}),
+      ...(user.accountType !== undefined ? { accountType: user.accountType } : {}),
+      ...(user.active !== undefined ? { active: user.active } : {}),
+      site: this.config.siteUrl,
+    };
+  }
+
   async searchJiraUsers(query: string): Promise<JiraUser[]> {
     const data = await this.request<unknown>("GET", "/rest/api/3/user/search", {
       query: { query: requireNonEmpty(query, "query"), maxResults: 50 },
@@ -702,11 +783,13 @@ export class AtlassianClient {
 
   /**
    * Turns an email address or display name into the account id Jira wants, so a caller does not
-   * have to look one up first. An account id is passed straight through.
+   * have to look one up first. An account id is passed straight through, and `me` (or `@me`, or
+   * `currentUser()`) is the signed-in user.
    */
   async resolveJiraAccountId(input: string): Promise<string> {
     const query = input.trim();
     if (looksLikeAccountId(query)) return query;
+    if (isCurrentUserAlias(query)) return (await this.getCurrentJiraUser()).accountId;
 
     const users = (await this.searchJiraUsers(query)).filter((user) => user.active !== false);
     const wanted = query.toLowerCase();
@@ -854,6 +937,91 @@ export class AtlassianClient {
     };
   }
 
+  /** The site's issue link types, each with its outward and inward phrase. */
+  async listJiraIssueLinkTypes(): Promise<JiraIssueLinkType[]> {
+    const data = await this.request<unknown>("GET", "/rest/api/3/issueLinkType");
+    return JiraIssueLinkTypeListSchema.parse(data).issueLinkTypes;
+  }
+
+  /** The raw links on an issue. Fails with not found when the issue does not exist. */
+  private async fetchJiraIssueLinks(issueIdOrKey: string): Promise<JiraIssueLink[]> {
+    const issue = await this.getJiraIssue(requireNonEmpty(issueIdOrKey, "issueIdOrKey"), { fields: ["issuelinks"] });
+    const links = issue.fields?.issuelinks;
+    return Array.isArray(links) ? links.map((link) => JiraIssueLinkSchema.parse(link)) : [];
+  }
+
+  /** Every link on an issue, each as read from that issue: "blocks DMP-2", "is blocked by DMP-3". */
+  async listJiraIssueLinks(issueIdOrKey: string): Promise<JiraIssueLinkList> {
+    const links = (await this.fetchJiraIssueLinks(issueIdOrKey)).map(summarizeJiraIssueLink);
+    return { issue: issueIdOrKey, total: links.length, links };
+  }
+
+  /**
+   * Links two issues so the link reads "<issue> <relation> <target>". The relation is a link type
+   * name or either of its phrases, matched case-insensitively, so "is blocked by" links the other way
+   * round from "blocks". Both issues are read first, and a link that is already there is reported as
+   * `exists` without sending anything, so a retry does not fail. Jira answers a create with no body,
+   * so the issue is re-read for the new link's id. `dryRun` reads but writes nothing.
+   */
+  async addJiraIssueLink(input: JiraIssueLinkInput, opts: JiraIssueLinkWriteOptions = {}): Promise<JiraIssueLinkWriteResult> {
+    // Jira keys are upper case; normalising them keeps the sentence and payload in the form Jira prints.
+    const issue = requireNonEmpty(input.issue, "issue").trim().toUpperCase();
+    const target = requireNonEmpty(input.target, "target").trim().toUpperCase();
+    if (sameKey(issue, target)) {
+      throw new AtlassianFieldError(`An issue cannot be linked to itself (${issue})`, "invalid_link_target", { issue, target });
+    }
+
+    const [types, existing] = await Promise.all([this.listJiraIssueLinkTypes(), namedNotFound(this.fetchJiraIssueLinks(issue), issue)]);
+    const relation = resolveJiraLinkRelation(types, input.relation);
+    // Read so a missing target fails here, naming it, rather than inside Jira's create.
+    await namedNotFound(this.getJiraIssue(target, { fields: ["summary"] }), target);
+
+    const findLink = (links: readonly JiraIssueLink[]) =>
+      links.find((link) => {
+        const summary = summarizeJiraIssueLink(link);
+        return link.type.id === relation.type.id && summary.direction === relation.direction && sameKey(summary.issue.key, target);
+      });
+    const payload = buildJiraIssueLinkPayload(relation.type.id, issue, relation.direction, target);
+    const base = {
+      issue,
+      target,
+      type: { id: relation.type.id, name: relation.type.name, inward: relation.type.inward, outward: relation.type.outward },
+      direction: relation.direction,
+      relation: relation.relation,
+      sentence: `${issue} ${relation.relation} ${target}`,
+    };
+
+    const already = findLink(existing);
+    if (already !== undefined) return { ...base, status: "exists", id: already.id };
+    if (opts.dryRun === true) return { ...base, status: "dry_run", payload };
+
+    await this.request<void>("POST", "/rest/api/3/issueLink", { body: payload });
+    try {
+      const created = findLink(await this.fetchJiraIssueLinks(issue));
+      if (created !== undefined) return { ...base, status: "created", id: created.id, payload };
+      return { ...base, status: "created", payload, warnings: [`The link was created but is not yet among ${issue}'s links, so its id is unknown`] };
+    } catch (err) {
+      // The link went in, so a failed read is a warning rather than an error that would invite a retry.
+      return { ...base, status: "created", payload, warnings: [`The link was created but ${issue} could not be re-read for its id (${errorMessage(err)})`] };
+    }
+  }
+
+  /** Removes a link between two issues, after reading it so the result says what went. A `dryRun` only reads it. */
+  async deleteJiraIssueLink(linkId: string, opts: JiraIssueLinkWriteOptions = {}): Promise<JiraIssueLinkDeleteResult> {
+    const path = linkPath(linkId.trim());
+    const link = JiraIssueLinkSchema.parse(await this.request<unknown>("GET", path));
+    const described = {
+      id: link.id,
+      type: link.type.name,
+      sentence: jiraIssueLinkSentence(link),
+      inwardIssue: link.inwardIssue?.key ?? "unknown",
+      outwardIssue: link.outwardIssue?.key ?? "unknown",
+    };
+    if (opts.dryRun === true) return { status: "dry_run", ...described };
+    await this.request<void>("DELETE", path);
+    return { status: "deleted", ...described };
+  }
+
   async getJiraSprint(sprintId: string | number): Promise<JiraSprint> {
     const data = await this.request<unknown>("GET", `/rest/agile/1.0/sprint/${encodeURIComponent(String(sprintId))}`);
     return JiraSprintSchema.parse(data);
@@ -868,7 +1036,7 @@ export class AtlassianClient {
 
     for (;;) {
       const data = await this.request<unknown>("GET", path, {
-        query: { state: opts.state, startAt, maxResults },
+        query: { state: sprintStateQuery(opts.state), startAt, maxResults },
       });
       const page = JiraSprintListSchema.parse(data);
       values.push(...page.values);
@@ -894,17 +1062,19 @@ export class AtlassianClient {
   }
 
   /**
-   * Returns the sprint currently running on a board. A board running parallel sprints reports
-   * several active sprints; the earliest-started one is the current sprint. Throws when the board
-   * has no active sprint.
+   * Returns the sprint a board is working in today, judged by its dates rather than its state alone:
+   * Jira keeps a sprint active until someone closes it, so the earliest-started active sprint can be
+   * one that ended weeks ago. Picks the active sprint whose dates cover today, then a future sprint
+   * whose dates cover today, then the earliest-started active sprint; `expired` and `warnings` say
+   * when the pick is stale, not started, or one of several. Throws when the board has neither an
+   * active sprint nor a future one covering today.
    */
-  async getCurrentJiraSprint(boardId?: string | number): Promise<JiraSprint> {
-    const list = await this.listJiraSprints(this.resolveBoardId(boardId), { state: "active" });
-    // Jira start dates are ISO 8601, so lexicographic order is chronological; sprints without a
-    // start date sort last rather than masquerading as the oldest.
-    const current = [...list.values].sort((a, b) => (a.startDate ?? "\uffff").localeCompare(b.startDate ?? "\uffff"))[0];
+  async getCurrentJiraSprint(boardId?: string | number, opts: JiraCurrentSprintOptions = {}): Promise<JiraCurrentSprint> {
+    const board = this.resolveBoardId(boardId);
+    const list = await this.listJiraSprints(board, { state: ["active", "future"] });
+    const current = selectCurrentJiraSprint(list.values, opts.now ?? new Date(), board);
     if (current === undefined) {
-      throw new AtlassianError(`Board ${boardId ?? this.config.jiraBoardId} has no active sprint`, "NO_ACTIVE_SPRINT", 404);
+      throw new AtlassianError(`Board ${board} has no active sprint`, "NO_ACTIVE_SPRINT", 404);
     }
     return current;
   }

@@ -113,7 +113,7 @@ describe("AtlassianClient", () => {
     const sprint = await createClient().getCurrentJiraSprint(123);
 
     expect(sprint).toMatchObject({ id: 81, state: "active", name: "Sprint A" });
-    expect(calls[0]?.url).toBe("https://example.atlassian.net/rest/agile/1.0/board/123/sprint?state=active&startAt=0&maxResults=50");
+    expect(calls[0]?.url).toBe("https://example.atlassian.net/rest/agile/1.0/board/123/sprint?state=active%2Cfuture&startAt=0&maxResults=50");
   });
 
   it("resolves the current sprint against the configured default board when no board id is passed", async () => {
@@ -128,7 +128,7 @@ describe("AtlassianClient", () => {
     const sprint = await client.getCurrentJiraSprint();
 
     expect(sprint).toMatchObject({ id: 81, name: "Sprint A" });
-    expect(calls[0]?.url).toBe("https://example.atlassian.net/rest/agile/1.0/board/123/sprint?state=active&startAt=0&maxResults=50");
+    expect(calls[0]?.url).toBe("https://example.atlassian.net/rest/agile/1.0/board/123/sprint?state=active%2Cfuture&startAt=0&maxResults=50");
   });
 
   it("throws a hint when a board-scoped call has no board id argument or configured default", async () => {

@@ -130,3 +130,76 @@ describe("jira_transition_issue", () => {
     expect(calls.map((call) => call.method)).toEqual(["GET"]);
   });
 });
+
+describe("jira issue link tools", () => {
+  const relates = { id: "10003", name: "Relates", inward: "relates to", outward: "relates to" };
+  const blocks = { id: "10000", name: "Blocks", inward: "is blocked by", outward: "blocks" };
+
+  it("adds a link in the direction its phrase reads, and checks it on a dry run without writing", async () => {
+    const calls = mockFetch(({ url }) => {
+      if (url.endsWith("/issueLinkType")) return { issueLinkTypes: [blocks, relates] };
+      if (url.endsWith("?fields=issuelinks")) return { id: "1", key: "DMP-2700", fields: { issuelinks: [] } };
+      return { id: "2", key: "DMP-2636", fields: { summary: "Login fails" } };
+    });
+
+    const result = await callTool("jira_add_issue_link", { issue: "DMP-2700", relation: "is blocked by", target: "DMP-2636", dryRun: true });
+
+    expect(result).toMatchObject({
+      status: "dry_run",
+      sentence: "DMP-2700 is blocked by DMP-2636",
+      payload: { type: { id: "10000" }, inwardIssue: { key: "DMP-2636" }, outwardIssue: { key: "DMP-2700" } },
+    });
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
+  });
+
+  it("lists an issue's links and the site's link types", async () => {
+    mockFetch(({ url }) =>
+      url.endsWith("/issueLinkType")
+        ? { issueLinkTypes: [relates] }
+        : { id: "1", key: "DMP-2700", fields: { issuelinks: [{ id: "20001", type: relates, outwardIssue: { key: "DMP-2636" } }] } }
+    );
+
+    expect(await callTool("jira_list_issue_links", { issueIdOrKey: "DMP-2700" })).toEqual({
+      issue: "DMP-2700",
+      total: 1,
+      links: [{ id: "20001", type: "Relates", direction: "outward", relation: "relates to", issue: { key: "DMP-2636" } }],
+    });
+    expect(await callTool("jira_list_issue_link_types", {})).toEqual({ total: 1, linkTypes: [relates] });
+  });
+
+  it("removes a link only with force and a matching confirm", async () => {
+    const standalone = { id: "20001", type: blocks, inwardIssue: { key: "DMP-2636" }, outwardIssue: { key: "DMP-2700" } };
+    const calls = mockFetch(({ method }) => (method === "DELETE" ? null : standalone));
+    const link = { id: "20001", type: "Blocks", sentence: "DMP-2636 blocks DMP-2700", inwardIssue: "DMP-2636", outwardIssue: "DMP-2700" };
+
+    expect(await callTool("jira_delete_issue_link", { linkId: "20001" })).toMatchObject({ status: "dry_run", wouldDelete: link });
+    expect(await callTool("jira_delete_issue_link", { linkId: "20001", force: true })).toMatchObject({ status: "confirmation_required", link });
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+
+    expect(await callTool("jira_delete_issue_link", { linkId: "20001", force: true, confirm: "20001" })).toEqual({ status: "deleted", ...link });
+    expect(calls.at(-1)).toMatchObject({ method: "DELETE", url: "https://example.atlassian.net/rest/api/3/issueLink/20001" });
+  });
+});
+
+describe("atlassian_get_current_user", () => {
+  it("returns the signed-in user's account id and site", async () => {
+    mockFetch(() => ({ accountId: "5b10ac8d82e05b22cc7d4ef5", displayName: "Ada Lovelace" }));
+
+    expect(await callTool("atlassian_get_current_user", {})).toEqual({
+      accountId: "5b10ac8d82e05b22cc7d4ef5",
+      displayName: "Ada Lovelace",
+      site: "https://example.atlassian.net",
+    });
+  });
+});
+
+describe("jira_list_sprints", () => {
+  it("takes one state or several", async () => {
+    const calls = mockFetch(() => ({ values: [], isLast: true }));
+
+    await callTool("jira_list_sprints", { boardId: 42, state: ["active", "future"] });
+    await callTool("jira_list_sprints", { boardId: 42, state: "closed" });
+
+    expect(calls.map((call) => new URL(call.url).searchParams.get("state"))).toEqual(["active,future", "closed"]);
+  });
+});

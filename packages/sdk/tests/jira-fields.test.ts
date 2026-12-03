@@ -70,6 +70,12 @@ describe("planJiraIssueFieldEdits", () => {
     expect(plan.fields).toEqual({ customfield_13841: { id: "14501" }, labels: null });
   });
 
+  it("takes a blank string as a clear, so a number is not set to 0", () => {
+    const plan = planJiraIssueFieldEdits(meta, { customfield_10105: "", customfield_13841: "  " });
+
+    expect(plan.fields).toEqual({ customfield_10105: null, customfield_13841: null });
+  });
+
   it("rejects a value the field does not allow, listing what it does", () => {
     try {
       planJiraIssueFieldEdits(meta, { customfield_13841: "Chore" });

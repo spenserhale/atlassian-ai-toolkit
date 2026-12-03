@@ -28,6 +28,9 @@ const CODE_HINTS: Record<string, (details: Record<string, unknown>) => string> =
   field_not_on_screen: ({ issue, fields }) =>
     `Set with \`jira edit ${String(issue)} ${(fields as string[]).map((field) => `--field "${field}=<value>"`).join(" ")}\` instead.`,
   comment_not_on_screen: ({ issue }) => `Move ${String(issue)} without a comment, then run \`jira comment add ${String(issue)}\`.`,
+  issue_links_not_settable: () => 'Link issues with `jira link add <key> <target-key> --type "relates to"`; `jira link types` lists the link types.',
+  link_type_not_found: () => "Pass a name or phrase from details.linkTypes, or run `jira link types`.",
+  user_ambiguous: () => "Pass the account id from details.candidates, or `me` for yourself (`atlassian whoami` prints your account id).",
 };
 
 /** The keychain comes first: it is the preferred place for credentials. */

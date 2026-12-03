@@ -49,6 +49,14 @@ function isSprintField(field: JiraEditMetaField): boolean {
   return field.schema?.custom === SPRINT_CUSTOM_TYPE;
 }
 
+/**
+ * Issue links are not a field value: Jira takes them only as `update` operations or through its issue
+ * link API, and a plain string sent as `fields.issuelinks` is rejected or ignored.
+ */
+function isIssueLinksField(fieldId: string, field: JiraEditMetaField): boolean {
+  return fieldId === "issuelinks" || field.schema?.system === "issuelinks" || field.schema?.items === "issuelinks";
+}
+
 /** True when the field holds a user, whose value has to be an account id rather than a name. */
 export function isJiraUserField(field: JiraEditMetaField): boolean {
   const schema = field.schema;
@@ -144,8 +152,11 @@ function parseJsonValue(fieldId: string, raw: string): unknown {
 
 /** Coerces one raw value to the shape the field's schema requires, rather than guessing from the input. */
 export function coerceJiraFieldValue(fieldId: string, field: JiraEditMetaField, raw: unknown): unknown {
-  // null clears the field, which is how Jira takes "remove this value".
+  // null clears the field, which is how Jira takes "remove this value". A blank string, which is
+  // what `--field assignee=` passes, means the same: sent as is, a user field gets `{accountId: ""}`
+  // and a number field gets 0.
   if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string" && raw.trim().length === 0) return null;
   if (typeof raw === "string" && raw.startsWith(JSON_VALUE_PREFIX)) return parseJsonValue(fieldId, raw.slice(JSON_VALUE_PREFIX.length));
 
   // A document a caller already built, like any other object value, is taken as the API shape.
@@ -206,6 +217,13 @@ export function planJiraIssueFieldEdits(meta: JiraIssueEditMeta, edits: JiraFiel
   const resolved: JiraResolvedFieldEdit[] = [];
   for (const [input, raw] of entries) {
     const { fieldId, field } = resolveJiraField(meta, input, subject);
+    if (isIssueLinksField(fieldId, field)) {
+      throw new AtlassianFieldError(
+        `${fieldId}${field.name ? ` (${field.name})` : ""} cannot be set as a field; issues are linked through Jira's issue link API`,
+        "issue_links_not_settable",
+        { field: fieldId, name: field.name }
+      );
+    }
     if (fieldId in fields) {
       throw new AtlassianFieldError(`${fieldId} was given more than once`, "field_duplicated", { field: fieldId });
     }

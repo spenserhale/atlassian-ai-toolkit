@@ -7,6 +7,9 @@ const CODE_HINTS: Record<string, string> = {
   resolution_required: "Call again with resolution set to one of the allowed values.",
   field_not_on_screen: "Set those fields with jira_edit_issue instead.",
   comment_not_on_screen: "Move the issue without a comment, then use jira_add_comment.",
+  issue_links_not_settable: "Link issues with jira_add_issue_link; jira_list_issue_link_types lists the link types.",
+  link_type_not_found: "Pass a name or phrase from details.linkTypes.",
+  user_ambiguous: "Pass the account id from details.candidates, or \"me\" for yourself (atlassian_get_current_user returns your account id).",
 };
 
 /** The keychain comes first: it is the preferred place for credentials. This server has no tool that writes them. */

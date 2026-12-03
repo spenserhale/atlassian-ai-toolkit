@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `jira link add|list|delete|types` and the MCP tools `jira_add_issue_link`, `jira_list_issue_links`, `jira_delete_issue_link`, and `jira_list_issue_link_types`. `--type` takes a link type name or either of its phrases (`"relates to"`, `"blocks"`, `"is blocked by"`), and a phrase links in its own direction. A link that already exists is reported as `exists` and nothing is sent. Deleting previews unless `--force` is set (MCP: `force` plus a matching `confirm`).
+- `atlassian whoami` and the MCP tool `atlassian_get_current_user` return the signed-in user's account id, name, email, time zone, and site.
+- `me` (also `@me` and `currentUser()`) in a user field, such as `--field assignee=me`, is the signed-in user. Before, it searched for users named "me".
+- `jira sprint list --state` and the MCP `state` parameter take several states, such as `active,future`.
+
+### Changed
+
+- `jira sprint current` picks the sprint whose dates cover today. Before, it took the earliest-started active sprint, which could be one that ended weeks ago but was never closed. It now picks the active sprint covering today, then a future sprint covering today, then the earliest-started active sprint. The result carries `expired`, and `warnings` say when the pick has ended, has not been started, or is one of several. `getCurrentJiraSprint` returns `JiraCurrentSprint`, which extends `JiraSprint`.
+- Sprint output prints start and end dates.
+- `--field issuelinks=...` (and the same field in MCP and SDK edits, creates, and transitions) is refused with code `issue_links_not_settable` and a hint to use `jira link add`. Before, the raw text was sent and Jira did not create a link.
+- An ambiguous user name hints at `me` and at passing an account id.
+
+### Fixed
+
+- An empty field value (`--field assignee=`) clears the field, as the README says. Before, a user field sent `{"accountId": ""}`, which Jira rejects, and a number field was set to 0.
+
 ## [0.13.0] - 2026-12-02
 
 ### Security

@@ -120,7 +120,9 @@ an id. `--description` / `--description-file` take markdown and are converted to
 Jira's v3 API requires. Everything else goes through `--field <id|name>=<value>`, including priority,
 labels, assignee, story points, sprint, and custom fields; list fields take a comma-separated value
 (`--field labels=audit,login`) and a repeated `--field` is rejected rather than silently keeping the
-last value. An assignee given as an email address or display name is resolved to an account id.
+last value. An assignee given as an email address or display name is resolved to an account id,
+and `me` is you (`atlassian whoami` prints your account id). Issue links are not a field: create the
+issue, then run `jira link add` (see [Linking Issues](#linking-issues)).
 
 `issues.json` is `[{"project": "DMP", "issuetype": "Bug", "summary": "...", "fields": {...}}]`. Every
 record is attempted, results are reported per record, and the command exits non-zero if any record
@@ -164,7 +166,8 @@ atlassian jira edit --from-file edits.json --json
 
 Field values are coerced the same way on create and on edit: a markdown value for `description` or
 another rich-text field becomes ADF, `Sprint` takes a bare sprint id, `parent` takes an issue key,
-and an assignee takes an email address, display name, or account id.
+and an assignee takes an email address, display name, account id, or `me` for yourself. A
+`--field issuelinks=...` is refused with code `issue_links_not_settable`; use `jira link add`.
 
 `edits.json` is `[{"key": "PROJ-123", "fields": {"Task Category": "Support", "customfield_10105": 2}}]`.
 Each key is attempted, per-key results are reported, and the command exits non-zero if any key
@@ -220,6 +223,56 @@ An edit keeps the role or group a comment is restricted to. `comment delete` is 
 | `comment_body_required` | the text is empty |
 | `invalid_comment_id` | the comment id is not a number |
 | `not_found` | the issue or comment does not exist, or this account cannot see it |
+
+## Linking Issues
+
+Link two issues so the link reads `<key> <type> <target-key>`. `--type` takes a link type name or
+either of its phrases, in any case, so `"is blocked by"` links the other way round from `"blocks"`.
+
+```sh
+# The site's link types, with both phrases
+atlassian jira link types
+# - 10000  Blocks  outward: blocks  inward: is blocked by
+# - 10003  Relates  outward: relates to  inward: relates to
+
+# Check both issues and the relation without linking, then link
+atlassian jira link add DMP-2700 DMP-2636 --type "relates to" --dry-run
+atlassian jira link add DMP-2700 DMP-2636 --type "relates to"
+# status: created
+# link: 20001
+# sentence: DMP-2700 relates to DMP-2636
+# type: Relates
+
+# Links as read from the issue: link id, relation, and the other issue
+atlassian jira link list DMP-2700
+# - 20001  relates to  DMP-2636 Login fails (In Progress)
+```
+
+A link that already exists comes back as `status: exists` with its id, and nothing is sent, so a
+retry is safe. `link delete <link-id>` previews unless `--force` is set; see
+[Destructive Actions](#destructive-actions).
+
+| `code` | when |
+|--------|------|
+| `link_type_not_found` | the type matches no name or phrase; `details.linkTypes` lists them |
+| `link_type_ambiguous` | the phrase belongs to more than one type; use the type name |
+| `invalid_link_target` | the issue and the target are the same |
+| `invalid_link_id` | the link id is not a number |
+| `not_found` | either issue, or the link, does not exist or this account cannot see it |
+
+## Who Am I
+
+```sh
+atlassian whoami
+# account_id: 5b10ac8d82e05b22cc7d4ef5
+# display_name: Ada Lovelace
+# email: ada@example.com
+# time_zone: Europe/London
+# site: https://your-site.atlassian.net
+```
+
+In user fields, `me` (also `@me` or `currentUser()`) names this user, so `--field assignee=me` needs
+no lookup. In JQL, use `currentUser()`.
 
 ## Transitioning Issues
 
@@ -320,9 +373,18 @@ Board-scoped sprint commands accept a default board, so the id does not have to 
 ```sh
 export ATLASSIAN_JIRA_BOARD_ID=1234
 atlassian jira sprint current --points --json
-atlassian jira sprint list --state active
+atlassian jira sprint list --state active,future
 atlassian jira sprint create --name "Sprint 43" --goal "Ship search"
 ```
+
+`sprint current` goes by dates, since Jira keeps a sprint active until someone closes it. It picks the
+active sprint whose dates cover today, then a future sprint whose dates cover today, then the
+earliest-started active sprint. When that last one has ended, the output says `expired: true` and a
+`warning:` line names the next future sprint. A warning also says when the pick has not been started
+in Jira, or is one of several sprints covering today. `--json` carries the same as `expired` and
+`warnings`.
+
+`sprint list --state` takes one state or several, comma-separated, and prints each sprint's dates.
 
 An explicit board (`sprint current 42`, `--board 42`) still wins over the environment; without
 either, the command fails with a hint to set `ATLASSIAN_JIRA_BOARD_ID`.
@@ -432,6 +494,15 @@ is enough; the preview shows the author, time, and start of the text.
 # Preview, then permanently delete one comment
 atlassian jira comment delete DMP-2431 10001
 atlassian jira comment delete DMP-2431 10001 --force
+```
+
+Removing an issue link changes nothing else on either issue, so `--force` is enough; the preview shows
+the link in words.
+
+```sh
+atlassian jira link delete 20001
+# would_delete: 20001  DMP-2700 relates to DMP-2636
+atlassian jira link delete 20001 --force
 ```
 
 Sprint deletion is permanent and follows the same pattern as an issue. The preview reports how many issues the

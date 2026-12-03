@@ -111,9 +111,26 @@ export const JiraSprintListSchema = z.object({
 export type JiraSprintList = z.infer<typeof JiraSprintListSchema>;
 
 export interface JiraSprintListOptions {
-  readonly state?: JiraSprintState;
+  /** One state, or several: Jira returns sprints in any of them. */
+  readonly state?: JiraSprintState | readonly JiraSprintState[];
   readonly maxResults?: number;
 }
+
+export interface JiraCurrentSprintOptions {
+  /** The moment the sprint's dates are checked against; defaults to now. */
+  readonly now?: Date;
+}
+
+/**
+ * The sprint a board is working in today. It is the active sprint whose dates cover today, otherwise
+ * a future sprint whose dates cover today, otherwise the earliest-started active sprint.
+ */
+export type JiraCurrentSprint = JiraSprint & {
+  /** True when the sprint's end date has passed. Jira keeps a sprint active until someone closes it. */
+  readonly expired: boolean;
+  /** Why the pick may not be the sprint the caller wants: expired, not started, or one of several. */
+  readonly warnings?: readonly string[];
+};
 
 export const JiraSprintIssuePageSchema = z.object({
   startAt: z.number().optional(),
@@ -776,6 +793,7 @@ export const JiraUserSchema = z.object({
   emailAddress: z.string().optional(),
   active: z.boolean().optional(),
   accountType: z.string().optional(),
+  timeZone: z.string().optional(),
 }).passthrough();
 
 export type JiraUser = z.infer<typeof JiraUserSchema>;
@@ -839,4 +857,120 @@ export interface JiraIssueCreateBatchResult {
   readonly created: number;
   readonly failed: number;
   readonly results: readonly JiraIssueCreateEntry[];
+}
+
+/** The signed-in user, as `whoami` reports it. */
+export interface JiraCurrentUser {
+  readonly accountId: string;
+  readonly displayName?: string;
+  readonly emailAddress?: string;
+  readonly timeZone?: string;
+  readonly accountType?: string;
+  readonly active?: boolean;
+  /** The Atlassian site the credentials belong to. */
+  readonly site: string;
+}
+
+export const JiraIssueLinkTypeSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** How the link reads from the other issue, such as "is blocked by". */
+  inward: z.string(),
+  /** How the link reads from the issue that holds the outward side, such as "blocks". */
+  outward: z.string(),
+  self: z.string().optional(),
+}).passthrough();
+
+export type JiraIssueLinkType = z.infer<typeof JiraIssueLinkTypeSchema>;
+
+export const JiraIssueLinkTypeListSchema = z.object({
+  issueLinkTypes: z.array(JiraIssueLinkTypeSchema),
+}).passthrough();
+
+export const JiraLinkedIssueSchema = z.object({
+  id: z.string().optional(),
+  key: z.string(),
+  fields: z.record(z.unknown()).optional(),
+}).passthrough();
+
+export type JiraLinkedIssue = z.infer<typeof JiraLinkedIssueSchema>;
+
+/**
+ * One issue link. On an issue's `issuelinks` field only the other issue is present: `outwardIssue`
+ * when this issue holds the outward side ("this blocks that"), `inwardIssue` otherwise. The
+ * standalone `/issueLink/<id>` resource carries both.
+ */
+export const JiraIssueLinkSchema = z.object({
+  id: z.string(),
+  type: JiraIssueLinkTypeSchema,
+  inwardIssue: JiraLinkedIssueSchema.optional(),
+  outwardIssue: JiraLinkedIssueSchema.optional(),
+}).passthrough();
+
+export type JiraIssueLink = z.infer<typeof JiraIssueLinkSchema>;
+
+export type JiraIssueLinkDirection = "outward" | "inward";
+
+/** A link as read from one issue: how that issue relates to the other one. */
+export interface JiraIssueLinkSummary {
+  readonly id: string;
+  /** The link type's name, such as "Blocks". */
+  readonly type: string;
+  readonly direction: JiraIssueLinkDirection;
+  /** The phrase for this direction, such as "blocks" or "is blocked by". */
+  readonly relation: string;
+  /** The other issue. */
+  readonly issue: { readonly key: string; readonly summary?: string; readonly status?: string };
+}
+
+export interface JiraIssueLinkList {
+  readonly issue: string;
+  readonly total: number;
+  readonly links: readonly JiraIssueLinkSummary[];
+}
+
+/** Links `issue` to `target` so that it reads "<issue> <relation> <target>". */
+export interface JiraIssueLinkInput {
+  readonly issue: string;
+  /** A link type name ("Blocks"), or either of its phrases ("blocks", "is blocked by"), any case. */
+  readonly relation: string;
+  readonly target: string;
+}
+
+export interface JiraIssueLinkWriteOptions {
+  readonly dryRun?: boolean;
+}
+
+/** The body of `POST /rest/api/3/issueLink`: `inwardIssue` <outward phrase> `outwardIssue`. */
+export interface JiraIssueLinkPayload {
+  readonly type: { readonly id: string };
+  readonly inwardIssue: { readonly key: string };
+  readonly outwardIssue: { readonly key: string };
+}
+
+export interface JiraIssueLinkWriteResult {
+  /** `exists` means the same link was already there, so nothing was sent. */
+  readonly status: "dry_run" | "created" | "exists";
+  readonly issue: string;
+  readonly target: string;
+  readonly type: { readonly id: string; readonly name: string; readonly inward: string; readonly outward: string };
+  readonly direction: JiraIssueLinkDirection;
+  readonly relation: string;
+  /** The link in words, such as "DMP-2700 relates to DMP-2636". */
+  readonly sentence: string;
+  /** The new or existing link's id; absent on a dry run, or when the re-read failed and `warnings` says so. */
+  readonly id?: string;
+  /** What would be or was sent. */
+  readonly payload?: JiraIssueLinkPayload;
+  readonly warnings?: readonly string[];
+}
+
+export interface JiraIssueLinkDeleteResult {
+  readonly status: "dry_run" | "deleted";
+  readonly id: string;
+  readonly type: string;
+  /** The link in words, as read from its outward side. */
+  readonly sentence: string;
+  readonly inwardIssue: string;
+  readonly outwardIssue: string;
 }

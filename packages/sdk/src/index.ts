@@ -1,4 +1,4 @@
-export { AtlassianClient, JIRA_SPRINT_ISSUE_MOVE_LIMIT } from "./client.js";
+export { AtlassianClient, isCurrentUserAlias, JIRA_SPRINT_ISSUE_MOVE_LIMIT } from "./client.js";
 export type { JiraAttachmentUpload } from "./client.js";
 export { envFileEndpointError, loadConfig, loadCredentials, redactedConfig, resolveConfig, resolveCredentials } from "./config.js";
 export type {
@@ -58,6 +58,9 @@ export {
   resolveJiraField,
 } from "./jira-fields.js";
 export { buildJiraCommentPayload, jiraCommentText, previewJiraComment, summarizeJiraComment } from "./jira-comments.js";
+export { buildJiraIssueLinkPayload, jiraIssueLinkSentence, resolveJiraLinkRelation, summarizeJiraIssueLink } from "./jira-links.js";
+export type { JiraLinkRelation } from "./jira-links.js";
+export { selectCurrentJiraSprint } from "./jira-sprints.js";
 export {
   buildJiraTransitionPayload,
   jiraTransitionScreen,
@@ -115,6 +118,9 @@ export type {
   JiraCreateMetaIssueType,
   JiraCreateMetaIssueTypePage,
   JiraCreatedIssue,
+  JiraCurrentSprint,
+  JiraCurrentSprintOptions,
+  JiraCurrentUser,
   JiraEditMetaField,
   JiraFieldEdits,
   JiraFieldSchema,
@@ -135,11 +141,22 @@ export type {
   JiraIssueEditPlan,
   JiraIssueEditResult,
   JiraIssueFieldEdits,
+  JiraIssueLink,
+  JiraIssueLinkDeleteResult,
+  JiraIssueLinkDirection,
+  JiraIssueLinkInput,
+  JiraIssueLinkList,
+  JiraIssueLinkPayload,
+  JiraIssueLinkSummary,
+  JiraIssueLinkType,
+  JiraIssueLinkWriteOptions,
+  JiraIssueLinkWriteResult,
   JiraIssueTransitionInput,
   JiraIssueTransitionOptions,
   JiraIssueTransitionOutcome,
   JiraIssueTransitionPayload,
   JiraIssueTransitionResult,
+  JiraLinkedIssue,
   JiraRequiredFieldGap,
   JiraResolvedFieldEdit,
   JiraSearchOptions,
@@ -191,7 +208,11 @@ export {
   JiraEditMetaFieldSchema,
   JiraFieldSchemaSchema,
   JiraIssueEditMetaSchema,
+  JiraIssueLinkSchema,
+  JiraIssueLinkTypeListSchema,
+  JiraIssueLinkTypeSchema,
   JiraIssueSchema,
+  JiraLinkedIssueSchema,
   JiraSearchPageSchema,
   JiraSprintIssuePageSchema,
   JiraSprintListSchema,

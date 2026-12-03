@@ -107,6 +107,14 @@ export function registerResourceTools(server: FastMCP) {
   });
 
   server.addTool({
+    name: "atlassian_get_current_user",
+    description:
+      "Who am I: the signed-in user's account id, display name, email, time zone, and site. In user fields (assignee, reporter) \"me\" already means this user, so the account id is needed only where a field does not resolve names.",
+    parameters: z.object({}),
+    execute: async () => JSON.stringify(await (await getClient()).whoami(), null, 2),
+  });
+
+  server.addTool({
     name: "jira_get_issue",
     description: "Get one Jira issue by key or id.",
     parameters: z.object({
@@ -174,7 +182,7 @@ export function registerResourceTools(server: FastMCP) {
   server.addTool({
     name: "jira_edit_issue",
     description:
-      "Set fields on one Jira issue, or on a batch of issues. Field ids or display names are resolved against the issue's edit screen and values are coerced to the shape each field's schema requires, so pass plain values (\"Support\", 2, \"a,b\") rather than Jira payload objects. Set dryRun to validate and see the resolved payload without writing. A rejected field reports the issue's settable fields so the unsettable one can be dropped.",
+      "Set fields on one Jira issue, or on a batch of issues. Field ids or display names are resolved against the issue's edit screen and values are coerced to the shape each field's schema requires, so pass plain values (\"Support\", 2, \"a,b\") rather than Jira payload objects. A user field takes an email, display name, account id, or \"me\" for the signed-in user. Issue links are not a field: use jira_add_issue_link. Set dryRun to validate and see the resolved payload without writing. A rejected field reports the issue's settable fields so the unsettable one can be dropped.",
     parameters: z.object({
       issueIdOrKey: z.string().optional().describe("Jira issue key or id; omit when using edits"),
       fields: z.record(z.unknown()).optional().describe("Field values keyed by field id or display name, for example { \"Task Category\": \"Support\", \"customfield_10105\": 2 }"),
@@ -317,9 +325,63 @@ export function registerResourceTools(server: FastMCP) {
   });
 
   server.addTool({
+    name: "jira_list_issue_links",
+    description: "List the links on a Jira issue, each read from that issue: link id, type, relation (\"blocks\", \"is blocked by\", \"relates to\"), and the other issue's key, summary, and status. Use to find a link id before deleting one.",
+    parameters: z.object({
+      issueIdOrKey: z.string().min(1).describe("Jira issue key or id"),
+    }),
+    execute: async (args) => JSON.stringify(await (await getClient()).listJiraIssueLinks(args.issueIdOrKey), null, 2),
+  });
+
+  server.addTool({
+    name: "jira_list_issue_link_types",
+    description: "List the site's issue link types, each with its name, outward phrase (\"blocks\"), and inward phrase (\"is blocked by\"). Any of these works as relation in jira_add_issue_link.",
+    parameters: z.object({}),
+    execute: async () => {
+      const types = await (await getClient()).listJiraIssueLinkTypes();
+      return JSON.stringify({ total: types.length, linkTypes: types }, null, 2);
+    },
+  });
+
+  server.addTool({
+    name: "jira_add_issue_link",
+    description:
+      "Link two Jira issues so it reads \"<issue> <relation> <target>\", for example issue DMP-2700, relation \"relates to\", target DMP-2636. relation is a link type name or either of its phrases, any case; a phrase links in its own direction, so \"is blocked by\" links the other way round from \"blocks\". A link that already exists returns status exists and sends nothing, so retrying is safe. Set dryRun to check both issues and the relation without linking. An unknown relation reports the site's link types.",
+    parameters: z.object({
+      issue: z.string().min(1).describe("Issue key or id the link reads from"),
+      relation: z.string().min(1).describe("Link type name or phrase, for example \"relates to\", \"blocks\", \"is blocked by\", \"Duplicate\""),
+      target: z.string().min(1).describe("Issue key or id to link to"),
+      dryRun: z.boolean().default(false).describe("Resolve and check the link without creating it"),
+    }),
+    execute: async (args) => {
+      const result = await (await getClient()).addJiraIssueLink({ issue: args.issue, relation: args.relation, target: args.target }, { dryRun: args.dryRun });
+      return JSON.stringify(result, null, 2);
+    },
+  });
+
+  server.addTool({
+    name: "jira_delete_issue_link",
+    description: "Preview or remove one link between two Jira issues; the issues are otherwise unchanged. Removal requires force true and confirm matching the link id.",
+    parameters: z.object({
+      linkId: z.string().min(1).describe("Link id from jira_list_issue_links"),
+      force: z.boolean().default(false).describe("Must be true to remove the link"),
+      confirm: z.string().optional().describe("Must match the link id when force is true"),
+    }),
+    execute: async (args) => {
+      const confirmed = args.force && args.confirm === args.linkId;
+      const result = await (await getClient()).deleteJiraIssueLink(args.linkId, { dryRun: !confirmed });
+      if (confirmed) return JSON.stringify(result, null, 2);
+
+      const { status: _status, ...link } = result;
+      const hint = `Call again with force true and confirm "${link.id}" to remove this link.`;
+      return JSON.stringify(args.force ? { status: "confirmation_required", link, hint } : { status: "dry_run", wouldDelete: link, hint }, null, 2);
+    },
+  });
+
+  server.addTool({
     name: "jira_create_issue",
     description:
-      "Create one Jira issue, or a batch of them. The issue type and every field are resolved against the project's create screen, so pass plain values (\"Bug\", \"Support\", 2, \"a,b\") rather than Jira payload objects, and a markdown description is converted to ADF. Set dryRun to see the full resolved payload without writing. Returns the new issue key, id, and browse URL. A rejected create reports the project's issue types, the required fields, or the settable fields, so the retry needs no extra metadata call.",
+      "Create one Jira issue, or a batch of them. The issue type and every field are resolved against the project's create screen, so pass plain values (\"Bug\", \"Support\", 2, \"a,b\") rather than Jira payload objects, and a markdown description is converted to ADF. A user field takes an email, display name, account id, or \"me\" for the signed-in user. To link the new issue to another, call jira_add_issue_link after it is created. Set dryRun to see the full resolved payload without writing. Returns the new issue key, id, and browse URL. A rejected create reports the project's issue types, the required fields, or the settable fields, so the retry needs no extra metadata call.",
     parameters: z.object({
       project: z.string().optional().describe("Project key or id; defaults to ATLASSIAN_JIRA_PROJECT"),
       issueType: z.string().optional().describe("Issue type display name or id, for example Bug, Story, Sub-task"),
@@ -396,7 +458,7 @@ export function registerResourceTools(server: FastMCP) {
   server.addTool({
     name: "jira_get_current_sprint",
     description:
-      "Get the sprint currently running on a Jira board. Throws when the board has no active sprint. Set includePoints for a committed/completed story point rollup.",
+      "Get the sprint a Jira board is working in today, judged by its dates: the active sprint whose dates cover today, then a future sprint whose dates cover today, then the earliest-started active sprint. Jira keeps a sprint active until someone closes it, so check expired and warnings: expired is true when the sprint's end date has passed, and warnings say when the pick is stale, not started, or one of several. Throws when the board has no active sprint and no future sprint covering today. Set includePoints for a committed/completed story point rollup.",
     parameters: z.object({
       boardId: z.number().int().positive().optional().describe("Jira board id; defaults to ATLASSIAN_JIRA_BOARD_ID when omitted"),
       includePoints: z.boolean().default(false).describe("Include a committed/completed story point rollup; costs one pass over the sprint"),
@@ -412,10 +474,13 @@ export function registerResourceTools(server: FastMCP) {
 
   server.addTool({
     name: "jira_list_sprints",
-    description: "List Jira sprints for a board, optionally filtered by state. Use to find active or future sprint ids.",
+    description: "List Jira sprints for a board, optionally filtered by one or more states. Use to find active or future sprint ids and their dates.",
     parameters: z.object({
       boardId: z.number().int().positive().optional().describe("Jira board id; defaults to ATLASSIAN_JIRA_BOARD_ID when omitted"),
-      state: sprintStateSchema.optional().describe("Optional sprint state filter"),
+      state: z
+        .union([sprintStateSchema, z.array(sprintStateSchema).min(1)])
+        .optional()
+        .describe("Optional sprint state filter: one state, or several such as [\"active\", \"future\"]"),
     }),
     execute: async (args) => {
       const sprints = await (await getClient()).listJiraSprints(args.boardId, {

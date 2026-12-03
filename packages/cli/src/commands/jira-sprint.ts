@@ -11,7 +11,9 @@ import {
 } from "@atlassian-ai-toolkit/sdk";
 import { errorPayload, exitCodeFor } from "../errors.js";
 import type {
+  JiraCurrentSprint,
   JiraIssue,
+  JiraSprint,
   JiraSprintIssueMoveResult,
   JiraSprintPoints,
   JiraSprintState,
@@ -94,6 +96,19 @@ function parseState(value: string | undefined): JiraSprintState | undefined {
   throw new Error(`--state must be one of: ${sprintStates.join(", ")} (got: "${value}")`);
 }
 
+/** Takes one state or a comma-separated list, such as `active,future`. */
+function parseStates(value: string | undefined): JiraSprintState[] | undefined {
+  if (value === undefined) return undefined;
+  const states = value.split(",").map((state) => state.trim()).filter(Boolean);
+  if (states.length === 0) throw new Error(`--state must list at least one of: ${sprintStates.join(", ")}`);
+  for (const state of states) {
+    if (!sprintStates.includes(state as JiraSprintState)) {
+      throw new Error(`--state must be one or more of: ${sprintStates.join(", ")}, comma-separated (got: "${state}")`);
+    }
+  }
+  return [...new Set(states as JiraSprintState[])];
+}
+
 function parseEditableState(value: string | undefined): JiraSprintState | undefined {
   const state = parseState(value);
   if (state === "closed") throw new Error('Use "jira sprint close" to close a sprint so confirmation safeguards are applied');
@@ -151,10 +166,22 @@ async function validateRolloverTarget(client: AtlassianClient, moveInput: MoveJi
   }
 }
 
-function formatSprint(sprint: { id: number; name: string; state: string; goal?: string }): string {
+function formatSprint(sprint: Pick<JiraSprint, "id" | "name" | "state" | "goal" | "startDate" | "endDate">): string {
   const lines = [`id: ${sprint.id}`, `name: ${sprint.name}`, `state: ${sprint.state}`];
+  if (sprint.startDate) lines.push(`start: ${sprint.startDate}`);
+  if (sprint.endDate) lines.push(`end: ${sprint.endDate}`);
   if (sprint.goal) lines.push(`goal: ${sprint.goal}`);
   return lines.join("\n");
+}
+
+function formatCurrent(sprint: JiraCurrentSprint): string[] {
+  return [formatSprint(sprint), `expired: ${sprint.expired}`, ...(sprint.warnings ?? []).map((warning) => `warning: ${warning}`)];
+}
+
+/** Dates are trimmed to the day for a one-line listing. */
+function formatListedSprint(sprint: JiraSprint): string {
+  const dates = sprint.startDate || sprint.endDate ? `, ${sprint.startDate?.slice(0, 10) ?? "?"} to ${sprint.endDate?.slice(0, 10) ?? "?"}` : "";
+  return `- ${sprint.id}: ${sprint.name} (${sprint.state}${dates})`;
 }
 
 function formatIssue(issue: JiraIssue): string {
@@ -243,7 +270,15 @@ const getCommand = buildCommand({
 });
 
 const currentCommand = buildCommand({
-  docs: { brief: "Get the active Jira sprint for a board" },
+  docs: {
+    brief: "Get the sprint a board is working in today, judged by its dates",
+    fullDescription: [
+      "Picks the active sprint whose dates cover today, then a future sprint whose dates cover today, then the",
+      "earliest-started active sprint. Jira keeps a sprint active until someone closes it, so the last pick may",
+      "have ended: the output then says expired: true and prints a warning. A warning also says when the pick",
+      "has not been started in Jira, or is one of several sprints covering today.",
+    ].join("\n"),
+  },
   parameters: {
     flags: {
       points: { kind: "boolean", brief: "Include a committed/completed story point rollup", default: false },
@@ -263,7 +298,7 @@ const currentCommand = buildCommand({
       printResult(
         points === undefined ? sprint : { ...sprint, points },
         flags.json,
-        [formatSprint(sprint), ...formatPoints(points)].join("\n")
+        [...formatCurrent(sprint), ...formatPoints(points)].join("\n")
       );
     } catch (err) {
       handleError(err, flags.json);
@@ -276,16 +311,16 @@ const listCommand = buildCommand({
   parameters: {
     flags: {
       board: { kind: "parsed", parse: String, brief: "Board ID; defaults to ATLASSIAN_JIRA_BOARD_ID", optional: true },
-      state: { kind: "parsed", parse: String, brief: "Filter by state: future, active, or closed", optional: true },
+      state: { kind: "parsed", parse: String, brief: "Filter by state: future, active, closed, or several comma-separated (active,future)", optional: true },
       json: { kind: "boolean", brief: "Output as JSON", default: false },
     },
   },
   async func(this: void, flags: ListFlags) {
     try {
       const result = await (await getClient()).listJiraSprints(flags.board === undefined ? undefined : parseNumber(flags.board, "--board"), {
-        state: parseState(flags.state),
+        state: parseStates(flags.state),
       });
-      const text = [`sprints[${result.values.length}]:`, ...result.values.map((sprint) => `- ${sprint.id}: ${sprint.name} (${sprint.state})`)].join("\n");
+      const text = [`sprints[${result.values.length}]:`, ...result.values.map(formatListedSprint)].join("\n");
       printResult(result, flags.json, text);
     } catch (err) {
       handleError(err, flags.json);
