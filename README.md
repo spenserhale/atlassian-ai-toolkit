@@ -31,6 +31,8 @@ Pin a version with `ATLASSIAN_AI_TOOLKIT_VERSION=v0.1.0` or change the install d
 **Windows:** download `atlassian-windows-x64.exe` from the [latest release](https://github.com/spenserhale/atlassian-ai-toolkit/releases/latest) and put it on your `PATH`.
 
 Available binaries: `atlassian-linux-{x64,arm64}`, `atlassian-darwin-{x64,arm64}`, and `atlassian-windows-x64.exe`.
+New macOS releases include Developer ID-signed binaries and notarized `.zip` downloads. The raw
+binary filenames and checksum files are also available for the install script.
 
 ### Upgrade
 
