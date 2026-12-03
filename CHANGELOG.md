@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-03
+
 ### Added
 
 - `atlassian auth login` signs in through the browser with an OAuth 2.0 (3LO) app you register in Atlassian's developer console, and `atlassian auth logout` removes the sign-in. The sign-in lives in the OS keychain, refreshes itself, and is shared by the CLI and the MCP server. Requests then go through `api.atlassian.com`. The README's new "Sign In With OAuth" section covers registering the app, its scopes, team sharing, SSH (`--no-browser`), and revoking access.

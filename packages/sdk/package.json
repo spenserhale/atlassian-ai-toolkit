@@ -1,6 +1,6 @@
 {
   "name": "@atlassian-ai-toolkit/sdk",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "Core SDK for the Atlassian Jira and Confluence APIs (types, client, business logic).",
   "type": "module",
   "main": "./dist/index.js",
