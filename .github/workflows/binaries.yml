@@ -2,6 +2,15 @@ name: Build release binaries
 
 on:
   workflow_call:
+    secrets:
+      MACOS_CERTIFICATE:
+        required: true
+      MACOS_CERTIFICATE_PASSWORD:
+        required: true
+      MACOS_NOTARY_APPLE_ID:
+        required: true
+      MACOS_NOTARY_PASSWORD:
+        required: true
 
 permissions:
   contents: read
