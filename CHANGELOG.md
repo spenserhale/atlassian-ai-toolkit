@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-02
+
 ### Added
 
 - `jira link add|list|delete|types` and the MCP tools `jira_add_issue_link`, `jira_list_issue_links`, `jira_delete_issue_link`, and `jira_list_issue_link_types`. `--type` takes a link type name or either of its phrases (`"relates to"`, `"blocks"`, `"is blocked by"`), and a phrase links in its own direction. A link that already exists is reported as `exists` and nothing is sent. Deleting previews unless `--force` is set (MCP: `force` plus a matching `confirm`).
