@@ -75,13 +75,13 @@ jobs:
             --no-compile-autoload-dotenv --minify --target=bun-darwin-${{ matrix.arch }} \
             --outfile packages/cli/dist/atlassian-darwin-${{ matrix.arch }}
       - name: Check out the shared signing action
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: spenserhale/t3code
-          ref: b4fd9d4a0fa12bc09d6f0ee56f14e4803b5e5159
-          path: .release-signing
-          sparse-checkout: .github/actions/macos-distribution
-          persist-credentials: false
+        shell: bash
+        run: |
+          git init .release-signing
+          git -C .release-signing remote add origin https://github.com/spenserhale/t3code.git
+          git -C .release-signing sparse-checkout set .github/actions/macos-distribution
+          git -C .release-signing fetch --no-tags --depth 1 --filter=blob:none origin b4fd9d4a0fa12bc09d6f0ee56f14e4803b5e5159
+          git -C .release-signing checkout --detach FETCH_HEAD
       - uses: ./.release-signing/.github/actions/macos-distribution
         with:
           payload: packages/cli/dist/atlassian-darwin-${{ matrix.arch }}
