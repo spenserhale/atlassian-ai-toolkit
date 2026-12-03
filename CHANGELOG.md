@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-03
+
+### Changed
+
+- The Apple silicon and Intel macOS binaries are now Developer ID signed and notarized. Existing standalone installs can update with `atlassian upgrade`.
+
 ## [0.14.0] - 2026-12-02
 
 ### Added
