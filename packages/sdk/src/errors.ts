@@ -11,9 +11,18 @@ export class AtlassianError extends Error {
 }
 
 export class AtlassianAuthError extends AtlassianError {
-  /** `statusCode` is 401 for bad credentials and 403 for valid credentials without permission. */
-  constructor(message = "Authentication failed. Check ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN.", statusCode = 401) {
-    super(message, "AUTH_ERROR", statusCode);
+  /**
+   * `statusCode` is 401 for bad credentials and 403 for valid credentials without permission. `code` is
+   * `AUTH_ERROR`, or an `oauth_*` code that says how an OAuth sign-in failed (for example
+   * `oauth_session_expired` or `oauth_scope_missing`).
+   */
+  constructor(
+    message = "Authentication failed. Check ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN.",
+    statusCode = 401,
+    code = "AUTH_ERROR",
+    details?: unknown
+  ) {
+    super(message, code, statusCode, details);
     this.name = "AtlassianAuthError";
   }
 }

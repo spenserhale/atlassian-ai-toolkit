@@ -3,6 +3,7 @@ import {
   CREDENTIAL_KEYS,
   CREDENTIAL_RESOURCES,
   keychainErrorReason,
+  OAUTH_SESSION_KEY,
   resourceCredentialKeys,
   resourceForCredentialKey,
   type CredentialResolution,
@@ -100,29 +101,42 @@ export interface ListCredentialsResult {
   store: string;
   keychain_status: "ok" | "unavailable";
   keychain_error?: string;
+  /** `oauth` while an OAuth sign-in is in use, otherwise `basic`. */
+  auth_method: "basic" | "oauth";
   credentials: CredentialListRow[];
 }
 
-/** Keychain presence and the winning source for every credential. Values are never included. */
+/**
+ * Keychain presence and the winning source for every credential, plus the OAuth sign-in, whose source
+ * is `keychain` while in use and `unused` while an explicit API token outranks it. Values are never included.
+ */
 export async function listCredentials(store: SecretStore, credentials: CredentialResolution): Promise<ListCredentialsResult> {
   let stored: Record<string, boolean> | null = null;
   let error: string | undefined;
+  const keys = [...CREDENTIAL_KEYS, OAUTH_SESSION_KEY];
   try {
-    const entries = await Promise.all(CREDENTIAL_KEYS.map(async (key) => [key, Boolean(await store.get(key))] as const));
+    const entries = await Promise.all(keys.map(async (key) => [key, Boolean(await store.get(key))] as const));
     stored = Object.fromEntries(entries);
   } catch (caught) {
     error = keychainErrorReason(caught);
   }
+  const keychainState = (key: string): CredentialListRow["keychain"] => (stored ? (stored[key] ? "set" : "missing") : "unknown");
+  const sessionSource =
+    credentials.authMethod === "oauth" ? "keychain" : credentials.oauthSessionState === "missing" ? "missing" : "unused";
   return {
     store: store.description,
     keychain_status: stored ? "ok" : "unavailable",
     ...(error ? { keychain_error: error } : {}),
-    credentials: CREDENTIAL_KEYS.map((key) => ({
-      resource: resourceForCredentialKey(key) as CredentialResource,
-      key,
-      keychain: stored ? (stored[key] ? "set" : "missing") : "unknown",
-      active_source: credentials.sources[key] ?? "missing",
-    })),
+    auth_method: credentials.authMethod,
+    credentials: [
+      ...CREDENTIAL_KEYS.map((key) => ({
+        resource: resourceForCredentialKey(key) as CredentialResource,
+        key,
+        keychain: keychainState(key),
+        active_source: credentials.sources[key] ?? "missing",
+      })),
+      { resource: "oauth" as const, key: OAUTH_SESSION_KEY, keychain: keychainState(OAUTH_SESSION_KEY), active_source: sessionSource },
+    ],
   };
 }
 

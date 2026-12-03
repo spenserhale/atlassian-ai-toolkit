@@ -73,7 +73,8 @@ describe("keychain credential resolution", () => {
     expect(config.siteUrl).toBe(FULL.ATLASSIAN_SITE_URL);
     expect(config.email).toBe(FULL.ATLASSIAN_EMAIL);
     expect(config.apiToken).toBe(FULL.ATLASSIAN_API_TOKEN);
-    for (const key of CREDENTIAL_KEYS) expect(config.credentialSources[key]).toBe("keychain");
+    for (const key of Object.keys(FULL)) expect(config.credentialSources[key]).toBe("keychain");
+    expect(config.authMethod).toBe("basic");
     expect(config.keychain).toEqual({ status: "ok" });
   });
 
@@ -158,7 +159,8 @@ describe("keychain credential resolution", () => {
     writeFileSync(join(cwd, ".env"), "ATLASSIAN_EMAIL=dotenv@example.com\n");
     const store = memoryStore(FULL);
     await loadConfig({ cwd, env: { ATLASSIAN_SITE_URL: "https://env.atlassian.net" }, secretStore: store });
-    expect(store.requested).toEqual(["ATLASSIAN_API_TOKEN"]);
+    // The OAuth sign-in is looked for because no explicit API token decides the method.
+    expect(store.requested).toEqual(["ATLASSIAN_API_TOKEN", "ATLASSIAN_OAUTH_SESSION"]);
   });
 
   it("skips the store entirely when env and .env supply everything", async () => {

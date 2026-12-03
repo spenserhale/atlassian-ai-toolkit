@@ -23,7 +23,9 @@ import type {
 
 /**
  * Config is loaded per tool call, so a credential rotated in the OS keychain applies without
- * restarting the MCP host. There is deliberately no tool that writes or deletes keychain entries.
+ * restarting the MCP host. There is deliberately no tool that writes or deletes keychain entries; the
+ * only keychain write is an OAuth sign-in's own token refresh, which the SDK writes back so the CLI and
+ * this server keep sharing one sign-in.
  */
 async function getClient(): Promise<AtlassianClient> {
   const config = await loadConfig();

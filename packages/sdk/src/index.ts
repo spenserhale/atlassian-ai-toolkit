@@ -1,7 +1,16 @@
 export { AtlassianClient, isCurrentUserAlias, JIRA_SPRINT_ISSUE_MOVE_LIMIT } from "./client.js";
-export type { JiraAttachmentUpload } from "./client.js";
-export { envFileEndpointError, loadConfig, loadCredentials, redactedConfig, resolveConfig, resolveCredentials } from "./config.js";
+export type { AtlassianClientOptions, AtlassianOAuthAuth, JiraAttachmentUpload } from "./client.js";
+export {
+  envFileEndpointError,
+  loadConfig,
+  loadCredentials,
+  oauthSessionError,
+  redactedConfig,
+  resolveConfig,
+  resolveCredentials,
+} from "./config.js";
 export type {
+  AuthMethod,
   CredentialResolution,
   Env,
   KeychainState,
@@ -17,12 +26,49 @@ export {
   KEYCHAIN_SERVICE,
   KEYCHAIN_SWITCH,
   keychainErrorReason,
+  OAUTH_SESSION_KEY,
   readKeychainValues,
   resourceCredentialKeys,
   resourceForCredentialKey,
   SECRET_CREDENTIAL_KEYS,
 } from "./secrets.js";
 export type { CredentialResource, KeychainReadResult, KeychainStatus, SecretStore } from "./secrets.js";
+export {
+  ATLASSIAN_ACCESSIBLE_RESOURCES_URL,
+  ATLASSIAN_API_GATEWAY,
+  ATLASSIAN_AUTHORIZE_URL,
+  ATLASSIAN_TOKEN_URL,
+  AtlassianOAuthSessionManager,
+  AtlassianOAuthSessionSchema,
+  buildAuthorizeUrl,
+  buildOAuthSession,
+  createOAuthState,
+  createPkcePair,
+  DEFAULT_OAUTH_CALLBACK_PORT,
+  DEFAULT_OAUTH_SCOPES,
+  exchangeAtlassianOAuthCode,
+  findAccessibleResource,
+  listAtlassianAccessibleResources,
+  missingOAuthScopes,
+  oauthScopeProduct,
+  productsMissingFromSite,
+  type AtlassianProduct,
+  OAUTH_SCOPE_GROUPS,
+  oauthCallbackUrl,
+  parseOAuthSession,
+  refreshAtlassianOAuthToken,
+  sameAtlassianSite,
+} from "./oauth.js";
+export type {
+  AccessTokenProvider,
+  AtlassianAccessibleResource,
+  AtlassianOAuthSession,
+  AtlassianOAuthTokens,
+  AuthorizeUrlInput,
+  ExchangeCodeInput,
+  OAuthSessionManagerOptions,
+  RefreshTokenInput,
+} from "./oauth.js";
 export { isAdfDocument, markdownToAdf, plainTextToAdf, unescapeMarkdown } from "./adf.js";
 export {
   adfLossyIn,
@@ -78,6 +124,7 @@ export {
 } from "./errors.js";
 export type {
   AtlassianConfig,
+  AtlassianSettings,
   AtlassianErrorResponse,
   ConfluenceAttachment,
   ConfluenceAttachmentUploadInput,
@@ -185,6 +232,7 @@ export type {
 } from "./types.js";
 export {
   AtlassianConfigSchema,
+  AtlassianSettingsSchema,
   AtlassianErrorResponseSchema,
   ConfluenceAttachmentSchema,
   ConfluenceAttachmentUploadResultSchema,

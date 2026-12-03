@@ -76,7 +76,16 @@ describe("atlassian auth", () => {
   it("returns usage errors as JSON on stdout with --json", async () => {
     const result = await runCli(["auth", "delete", "github", "--yes", "--json"]);
     expect(result.code).toBe(2);
-    expect(JSON.parse(result.stdout)).toMatchObject({ status: "error", code: "usage_error", valid_values: ["atlassian"] });
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "error", code: "usage_error", valid_values: ["atlassian", "oauth"] });
+  });
+});
+
+describe("atlassian auth login", () => {
+  it("refuses to sign in when the keychain, the only place a sign-in is kept, is off", async () => {
+    const result = await runCli(["auth", "login", "--no-browser", "--json"]);
+    expect(result.code).toBe(3);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "error", code: "config_error" });
+    expect(JSON.parse(result.stdout).message).toContain("keychain is turned off");
   });
 });
 
@@ -88,5 +97,7 @@ describe("atlassian config show", () => {
     expect(payload.keychain).toEqual({ status: "disabled" });
     expect(payload.configured).toBe(false);
     expect(payload.credential_sources.ATLASSIAN_API_TOKEN).toBe("missing");
+    expect(payload.auth_method).toBe("basic");
+    expect(payload.oauth).toEqual({ session: "missing" });
   });
 });

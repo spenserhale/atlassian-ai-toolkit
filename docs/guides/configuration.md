@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: Read this when setting up Atlassian credentials for the CLI or an MCP host, storing them in the OS keychain, or when the CLI works but the MCP server cannot see the same credentials.
+description: Read this when setting up Atlassian credentials or an OAuth sign-in for the CLI or an MCP host, storing them in the OS keychain, or when the CLI works but the MCP server cannot see the same credentials.
 ---
 
 ## Purpose
@@ -11,15 +11,18 @@ Read this guide when configuring a machine for `atlassian-ai-toolkit`, comparing
 
 | Variable | Required | Where it can live | Notes |
 |---|---|---|---|
-| `ATLASSIAN_SITE_URL` | Yes | env, `.env`, OS keychain | `https://your-site.atlassian.net` |
-| `ATLASSIAN_EMAIL` | Yes | env, `.env`, OS keychain | Account email the API token belongs to |
-| `ATLASSIAN_API_TOKEN` | Yes | env, `.env`, OS keychain | Create one at <https://id.atlassian.com/manage-profile/security/api-tokens> |
+| `ATLASSIAN_SITE_URL` | API token | env, `.env`, OS keychain | `https://your-site.atlassian.net` |
+| `ATLASSIAN_EMAIL` | API token | env, `.env`, OS keychain | Account email the API token belongs to |
+| `ATLASSIAN_API_TOKEN` | API token | env, `.env`, OS keychain | Create one at <https://id.atlassian.com/manage-profile/security/api-tokens> |
+| `ATLASSIAN_OAUTH_CLIENT_ID` | OAuth | env, `.env`, OS keychain | Your OAuth app's client ID; falls back to the one the sign-in was made with |
+| `ATLASSIAN_OAUTH_CLIENT_SECRET` | OAuth | env, `.env`, OS keychain | Your OAuth app's secret; every token refresh needs it |
+| `ATLASSIAN_OAUTH_SESSION` | OAuth | OS keychain only | The sign-in itself (site, cloud id, tokens), written by `auth login` and token refresh |
 | `ATLASSIAN_STORY_POINTS_FIELD` | No | env, `.env` | Defaults to `customfield_10105` |
 | `ATLASSIAN_JIRA_PROJECT` | No | env, `.env` | Default project for `jira create` |
 | `ATLASSIAN_JIRA_BOARD_ID` | No | env, `.env` | Default board for board-scoped sprint commands |
 | `ATLASSIAN_KEYCHAIN` | No | env, `.env` | Set to `0`, `false`, `no`, or `off` to skip the keychain lookup |
 
-Prefer the OS keychain (`atlassian auth set atlassian`). Failing that, use a `.env` file in the folder you run the toolkit from, or export the variables.
+An API token needs the first three. An OAuth sign-in (`atlassian auth login`, set up as the README's [Sign In With OAuth](../../README.md#sign-in-with-oauth) describes) needs the client secret and the session. Prefer the OS keychain (`atlassian auth set atlassian`, or `auth login`). Failing that, use a `.env` file in the folder you run the toolkit from, or export the variables.
 
 ## The shared resolver
 
@@ -34,7 +37,15 @@ explicit SDK overrides
 
 The order decides which value wins when a key is set in several places. It is not a recommendation: the keychain is the preferred place, and a `.env` or an exported value only overrides it.
 
-The keychain is only asked for credentials that the environment and `.env` files did not supply, so an explicit value never triggers a keychain prompt. If the keychain is unavailable (no Secret Service on Linux, a locked keychain, a non-Bun runtime), the lookup is skipped and the rest of the chain works as before. See [decision 0001](../decisions/0001-os-keychain-credential-store.md).
+Then the auth method is chosen:
+
+- An API token from an override, the environment, or `./.env` means Basic auth. The OAuth entries are not read.
+- Otherwise, an OAuth sign-in in the keychain means OAuth. Requests go to `https://api.atlassian.com/ex/{jira|confluence}/{cloudId}` with a bearer token, and the site URL comes from the sign-in. An `ATLASSIAN_SITE_URL` from an override, the environment, or `./.env` that names another site is a config error; the keychain's own `ATLASSIAN_SITE_URL` belongs to the stored API token and is ignored.
+- Otherwise, Basic auth with whatever the chain found.
+
+`config show` reports the result as `auth_method`, and `oauth` holds the sign-in's site, token expiry, and any `missing_scopes`. See [decision 0003](../decisions/0003-oauth-sign-in-with-your-own-app.md).
+
+The keychain is only asked for credentials that the environment and `.env` files did not supply, so an explicit value never triggers a keychain prompt. The OAuth app's client ID and secret are read only once a sign-in is found. If the keychain is unavailable (no Secret Service on Linux, a locked keychain, a non-Bun runtime), the lookup is skipped and the rest of the chain works as before. See [decision 0001](../decisions/0001-os-keychain-credential-store.md).
 
 ### `.env` files
 
@@ -63,6 +74,7 @@ atlassian config show --json   # the same, for agents
 | Option | CLI | MCP | Plaintext at rest? | When to use |
 |---|---|---|---|---|
 | **OS keychain (`atlassian auth set`)** | Yes | Yes, with no `env` block | No; encrypted by the OS | Default persistent setup on a desktop machine |
+| **OAuth sign-in (`atlassian auth login`)** | Yes | Yes, with no `env` block | No; encrypted by the OS | No long-lived API token; needs your own OAuth app and a browser once every 90 days of disuse |
 | Terminal exports (`export ATLASSIAN_...=`) | Yes | Only if the host inherited that shell | No file | Quick session |
 | `op run --env-file=<op-reference-template>` | Yes | Yes, as a wrapper command | No rendered file | Credentials already in 1Password; headless machines |
 | MCP host `env` block | No | Yes | Yes, in the host config | Hosts where the keychain is unavailable |
@@ -112,13 +124,15 @@ Without a terminal and without `--stdin`, `auth set` exits 2 instead of hanging;
 
 | Command | What it does |
 |---|---|
+| `atlassian auth login [--site URL] [--port N] [--scopes LIST] [--timeout SECONDS] [--no-browser] [--json]` | Sign in with your OAuth app in the browser and store the sign-in. Prompts for the app's client ID and secret on the first run. |
+| `atlassian auth logout [--dry-run] [--json]` | Remove the sign-in. Keeps the app's client ID and secret. No `--yes`: signing in again undoes it. |
 | `atlassian auth set <resource> [--key NAME] [--stdin] [--dry-run] [--json]` | Store credentials. Validates the site URL and email. Output flags a value that an env var or `.env` still overrides (`shadowed_by`). |
-| `atlassian auth list [--json \| --csv]` | Every credential with keychain `set`/`missing`/`unknown` and its active source. Never prints values. |
+| `atlassian auth list [--json \| --csv]` | Every credential with keychain `set`/`missing`/`unknown` and its active source, plus the OAuth sign-in (`unused` while an explicit API token outranks it). Never prints values. |
 | `atlassian auth delete <resource> [--key NAME] --yes [--dry-run] [--json]` | Remove keychain entries; reports `deleted` or `not_found`. Refuses without `--yes`. |
 | `atlassian auth migrate [--dry-run] [--overwrite] [--json]` | Copy credentials whose active source is a `.env` file into the keychain. Skips keys already stored unless `--overwrite`. Leaves process-environment values (op run, CI) alone. Does not edit files; lists them under `clean_up`. |
 | `atlassian config show [--json]` | Redacted credential state, sources, `.env` files found, and `keychain.status`. |
 
-The only resource is `atlassian`, with keys `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN`.
+Resources are `atlassian` (`ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN`) and `oauth` (`ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET`). The sign-in itself is managed only by `auth login` and `auth logout`.
 
 Exit codes: `0` success, `1` runtime or upstream failure, `2` usage error (bad resource or key, missing `--yes`, no terminal), `3` configuration error (keychain unreachable).
 
@@ -153,7 +167,7 @@ The MCP server loads configuration on every tool call, so a token rotated with `
 }
 ```
 
-Call the `atlassian_config_status` tool to see whether the server found credentials and where they came from. It never returns values. The server reads `.env` only from its own working folder, and a site URL there follows the [`.env` rule](#env-files); when it refuses one, `atlassian_config_status` reports `configured: false` with the reason in `error`. The MCP server has no tool that writes or deletes keychain entries; use the CLI for that.
+Call the `atlassian_config_status` tool to see whether the server found credentials and where they came from. It never returns values. The server reads `.env` only from its own working folder, and a site URL there follows the [`.env` rule](#env-files); when it refuses one, `atlassian_config_status` reports `configured: false` with the reason in `error`. The MCP server has no tool that writes or deletes keychain entries; use the CLI for that. With an OAuth sign-in, the server refreshes the access token itself and writes the rotated tokens back, so the CLI and the server keep sharing one sign-in. When the sign-in lapses, tools fail with `oauth_session_expired`; run `atlassian auth login` in a terminal and the next tool call picks it up.
 
 If the keychain is unavailable on that machine, fall back to an `env` block or an `op run` wrapper:
 

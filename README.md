@@ -58,7 +58,10 @@ Then `jira get PROJ-123` runs `atlassian jira get PROJ-123`, and `conf get 12345
 
 ## Configure
 
-The toolkit needs `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN`. Create a scoped API token at <https://id.atlassian.com/manage-profile/security/api-tokens>.
+The toolkit works with one Atlassian Cloud site, and signs in one of two ways:
+
+- **API token.** Set `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN`. Create a token at <https://id.atlassian.com/manage-profile/security/api-tokens>. The sections below cover where to keep them.
+- **OAuth sign-in.** Run `atlassian auth login` and approve in the browser, the way `gh auth login` works. It needs an OAuth app you register once in Atlassian's developer console; see [Sign In With OAuth](#sign-in-with-oauth).
 
 ### Recommended: OS keychain
 
@@ -94,6 +97,97 @@ export ATLASSIAN_API_TOKEN="your-api-token"
 Failing the keychain, put the three values in a `.env` file in the folder you run the toolkit from (copy `.env.example`). Only that folder's `.env` is read, not one in a parent folder. A site URL in `.env` applies only when the same file also holds the email and API token: if they come from the keychain or the environment, the command stops with a config error (exit code 3) instead of sending them to the host the file names.
 
 When a key is set in several places, process env wins over `./.env`, which wins over the OS keychain. Set `ATLASSIAN_KEYCHAIN=0` to skip the keychain. See the [configuration guide](./docs/guides/configuration.md) for the commands, caveats (macOS access prompts, Linux needing a Secret Service daemon), and MCP setup, and the [security guide](./docs/guides/security.md).
+
+## Sign In With OAuth
+
+`atlassian auth login` opens Atlassian's consent screen in your browser and keeps the sign-in in the OS keychain. The CLI and the MCP server both use it, and it refreshes itself. It lapses only after 90 days without use, or if you change your password or remove the app's access.
+
+Atlassian requires every OAuth app to have a client secret, and it needs that secret for every token refresh, so the toolkit cannot ship one shared app. You register your own app once (about five minutes), and the toolkit keeps its client ID and secret in your keychain.
+
+### 1. Register the app
+
+1. Open the [developer console](https://developer.atlassian.com/console/myapps), choose **Create**, then **OAuth 2.0 integration**. Name it something you will recognize on the consent screen, such as "Atlassian AI Toolkit (Ada)". For **Access type**, choose **Resource-level**, which limits the app to the one site you pick when you sign in (the toolkit uses one site at a time). Agree to the developer terms and create it.
+2. Open **Permissions**. Add **Jira API**, choose **Configure**, then **Edit scopes**, and tick these scopes:
+
+   | Tab | Scopes |
+   |---|---|
+   | Classic scopes | `read:jira-work`, `write:jira-work`, `read:jira-user` |
+   | Granular scopes | `read:sprint:jira-software`, `write:sprint:jira-software`, `delete:sprint:jira-software`, `write:board-scope:jira-software`, `read:issue-details:jira`, `read:jql:jira` |
+
+   Jira Software (sprints, the backlog) accepts only granular scopes, which is why both tabs are needed.
+3. Still on **Permissions**, add **Confluence API**, choose **Configure**, then **Edit scopes**, and tick these:
+
+   | Tab | Scopes |
+   |---|---|
+   | Classic scopes | `search:confluence`, `write:confluence-content`, `write:confluence-file` |
+   | Granular scopes | `read:page:confluence`, `write:page:confluence`, `delete:page:confluence`, `read:space:confluence` |
+
+   If you only use Jira, skip this step and sign in with `--scopes` naming just the Jira scopes.
+4. Open **Authorization**. Next to **OAuth 2.0 (3LO)**, choose **Add**, enter the callback URL `http://localhost:8723/callback`, and save. It must match exactly. If port 8723 is taken on your machine, add a second callback URL with another port (an app can have several) and pass that port as `--port`.
+5. Open **Settings** and copy the **Client ID** and **Secret**.
+
+You do not need to add `offline_access`; `auth login` requests it so the sign-in can refresh.
+
+### 2. Sign in
+
+```sh
+atlassian auth login
+# Sign-in uses your own OAuth app. Register one at https://developer.atlassian.com/console/myapps
+# with callback URL http://localhost:8723/callback, then paste its client ID and secret.
+# ATLASSIAN_OAUTH_CLIENT_ID: ...
+# ATLASSIAN_OAUTH_CLIENT_SECRET:            (nothing is shown)
+# Opening your browser to sign in. ...
+# Signed in to https://your-site.atlassian.net (your-site) as Ada Lovelace (5b10ac8d82e05b22cc7d4ef5).
+
+atlassian whoami         # check it works
+atlassian config show    # auth_method: oauth, the site, and any scope the app is missing
+```
+
+The first run asks for the client ID and secret, with the secret hidden, and stores them in the keychain. After that, `auth login` only opens the browser. On the consent screen, pick the site to use. If you have granted the app several sites, pass `--site your-site.atlassian.net`.
+
+Store the app credentials ahead of time, for example from a script or a password manager:
+
+```sh
+atlassian auth set oauth --key ATLASSIAN_OAUTH_CLIENT_ID --stdin <<< "your-client-id"
+op read 'op://Private/Atlassian OAuth app/credential' | atlassian auth set oauth --key ATLASSIAN_OAUTH_CLIENT_SECRET --stdin
+```
+
+**Over SSH or with no browser:** run `atlassian auth login --no-browser`. It prints the URL instead of opening it. The browser has to reach `localhost:8723` on the machine running the CLI, so forward the port first: `ssh -L 8723:localhost:8723 <host>`.
+
+### Which credentials win
+
+- An API token from the environment or `./.env` outranks the OAuth sign-in. `auth login` warns when one does. Unset it to use the sign-in.
+- Within the keychain, the OAuth sign-in outranks a stored API token. `atlassian auth logout` removes the sign-in, and the stored token is used again.
+- With a sign-in, requests go to Atlassian's API gateway (`api.atlassian.com`) for the site you picked. An `ATLASSIAN_SITE_URL` set for a different site, in the environment or `./.env`, stops each command with a config error rather than quietly using the wrong site.
+
+### Share one app with a team
+
+One person can register the app for everyone:
+
+1. In the console, open **Distribution**, choose **Edit**, turn sharing on, and fill in the vendor and privacy details it asks for. Until sharing is on, only the app's owner can sign in with it.
+2. Share the client ID and secret through your password manager. Each person runs `atlassian auth login` and pastes them once.
+
+Teammates will see a notice that Atlassian has not reviewed the app. If your organization blocks apps that users install themselves, an Atlassian admin has to allow it first.
+
+### Sign out and revoke
+
+```sh
+atlassian auth logout                # removes the sign-in; keeps the app's client ID and secret
+atlassian auth delete oauth --yes    # also removes the client ID and secret
+```
+
+`auth logout` only removes the sign-in from your keychain. To revoke the app's access on Atlassian's side as well, remove it under [Connected apps](https://id.atlassian.com/manage-profile/apps) in your Atlassian account.
+
+### Troubleshooting
+
+| Message | Fix |
+|---|---|
+| `redirect_uri is not registered for client` on the consent page | The app needs the callback URL `http://localhost:8723/callback` exactly, or one with the port you passed as `--port`. |
+| `The OAuth sign-in lacks a scope this request needs` (`oauth_scope_missing`) | Tick the missing scope in the console (see the tables above), then run `atlassian auth login` again so it is granted. `atlassian config show` lists `oauth.missing_scopes`. |
+| `The saved Atlassian sign-in has expired or was revoked` (`oauth_session_expired`) | Run `atlassian auth login`. |
+| `Atlassian rejected the OAuth app's client ID or secret` (`oauth_invalid_client`) | Copy them again from the app's **Settings** page, store them with `atlassian auth set oauth`, then run `atlassian auth login`. |
+| `Confluence is not available on ... through this OAuth sign-in` (`oauth_product_unavailable`) | The site you signed in to has no Confluence (or no Jira). `auth login` warns about this. Sign in to a site that has it with `--site`. |
+| `Port 8723 is already in use` | Stop whatever is using the port, or add a callback URL with another port to the app and pass `--port`. |
 
 ## Creating Issues
 

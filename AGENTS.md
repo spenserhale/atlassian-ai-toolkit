@@ -20,7 +20,7 @@ bun run dev:cli -- --help
 bun run dev:mcp
 ```
 
-Config: store `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` in the OS keychain with `bun run dev:cli -- auth set atlassian`, or copy `.env.example` to `.env` in the folder you run from (parent folders are not read; a `.env` site URL only applies to credentials from the same file). Precedence is process env > `./.env` > keychain; `ATLASSIAN_KEYCHAIN=0` skips the keychain. See `docs/guides/configuration.md`.
+Config: store `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` in the OS keychain with `bun run dev:cli -- auth set atlassian`, or copy `.env.example` to `.env` in the folder you run from (parent folders are not read; a `.env` site URL only applies to credentials from the same file). Precedence is process env > `./.env` > keychain; `ATLASSIAN_KEYCHAIN=0` skips the keychain. Or sign in with your own OAuth app: `auth login` (README, Sign In With OAuth). An API token from env or `.env` outranks the sign-in; in the keychain the sign-in outranks a stored token. See `docs/guides/configuration.md`.
 
 ## Repo Layout
 
@@ -40,7 +40,7 @@ The SDK is the source of truth. CLI and MCP code must not contain raw Atlassian 
 
 All business logic belongs in the SDK, including validation, safety checks, and reading back what a write did. Other TypeScript projects install the SDK on its own, on Bun or Node, and have neither the CLI nor the MCP server. CLI and MCP code parses input, gates destructive calls, and formats output. SDK error messages name no CLI command, flag, or MCP tool; the CLI and MCP add those as hints, keyed by error code.
 
-Use Atlassian Cloud Basic auth with `ATLASSIAN_EMAIL` and `ATLASSIAN_API_TOKEN`. Do not use local tokens or `.env` values with third-party code under `refs/`.
+Use Atlassian Cloud Basic auth with `ATLASSIAN_EMAIL` and `ATLASSIAN_API_TOKEN`, or an OAuth 2.0 (3LO) sign-in, which the SDK routes through `api.atlassian.com/ex/{jira|confluence}/{cloudId}`. Build request paths as `/rest/...` or `/wiki/...` and let `request()` pick the base URL; never build an absolute site URL for an API call. A new endpoint may need a new OAuth scope: add it to `OAUTH_SCOPE_GROUPS` in `packages/sdk/src/oauth.ts` and to the README's scope tables. Do not use local tokens or `.env` values with third-party code under `refs/`.
 
 Destructive operations require explicit safeguards:
 
@@ -53,7 +53,7 @@ Destructive operations require explicit safeguards:
 ## Credentials
 
 - CLI commands and MCP tools load config with `await loadConfig()`, never `resolveConfig()`, so the OS keychain is consulted.
-- Never accept a credential as an argument or flag value. Never add an MCP tool that writes or deletes secrets.
+- Never accept a credential as an argument or flag value. Never add an MCP tool that writes or deletes secrets. The only keychain write outside the CLI `auth` commands is an OAuth sign-in's own token refresh, in `AtlassianOAuthSessionManager`.
 - Tests must never touch the real keychain: inject an in-memory `SecretStore`, and set `ATLASSIAN_KEYCHAIN=0` in the env of every spawned CLI or MCP process.
 
 ## Done Criteria

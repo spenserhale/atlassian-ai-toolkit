@@ -15,13 +15,19 @@ export const AtlassianConfigSchema = z.object({
 
 export type AtlassianConfig = z.infer<typeof AtlassianConfigSchema>;
 
+/** The site and optional settings, without credentials; an OAuth sign-in carries its own. */
+export const AtlassianSettingsSchema = AtlassianConfigSchema.omit({ email: true, apiToken: true });
+
+export type AtlassianSettings = z.infer<typeof AtlassianSettingsSchema>;
+
 export const AtlassianErrorResponseSchema = z
   .object({
     errorMessages: z.array(z.string()).optional(),
     errors: z.record(z.string()).optional(),
     message: z.string().optional(),
     statusCode: z.number().optional(),
-    code: z.string().optional(),
+    // Atlassian's API gateway sends a numeric code (`{"code":401,"message":"Unauthorized"}`).
+    code: z.union([z.string(), z.number()]).optional(),
     title: z.string().optional(),
   })
   .passthrough();

@@ -17,8 +17,11 @@ export interface SecretStore {
   delete(name: string): Promise<boolean>;
 }
 
-/** Resources `auth` commands act on. Atlassian Cloud has one: the site, account email, and API token. */
-export const CREDENTIAL_RESOURCES = ["atlassian"] as const;
+/**
+ * Resources `auth` commands act on: `atlassian` is the site, account email, and API token for Basic
+ * auth; `oauth` is the client ID and secret of the user's own OAuth app, which `auth login` signs in with.
+ */
+export const CREDENTIAL_RESOURCES = ["atlassian", "oauth"] as const;
 export type CredentialResource = (typeof CREDENTIAL_RESOURCES)[number];
 
 /**
@@ -27,12 +30,19 @@ export type CredentialResource = (typeof CREDENTIAL_RESOURCES)[number];
  */
 const RESOURCE_CREDENTIAL_KEYS: Record<CredentialResource, readonly string[]> = {
   atlassian: ["ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN"],
+  oauth: ["ATLASSIAN_OAUTH_CLIENT_ID", "ATLASSIAN_OAUTH_CLIENT_SECRET"],
 };
 
 export const CREDENTIAL_KEYS: readonly string[] = CREDENTIAL_RESOURCES.flatMap((id) => RESOURCE_CREDENTIAL_KEYS[id]);
 
 /** Keys whose values are secret, so prompts hide them. The rest echo as they are typed. */
-export const SECRET_CREDENTIAL_KEYS: readonly string[] = ["ATLASSIAN_API_TOKEN"];
+export const SECRET_CREDENTIAL_KEYS: readonly string[] = ["ATLASSIAN_API_TOKEN", "ATLASSIAN_OAUTH_CLIENT_SECRET"];
+
+/**
+ * The OAuth sign-in (site, cloud id, access and refresh tokens) as one JSON entry. It is written only by
+ * `auth login`, by token refresh, and removed by `auth logout`; it is never read from env or `.env`.
+ */
+export const OAUTH_SESSION_KEY = "ATLASSIAN_OAUTH_SESSION";
 
 export function resourceCredentialKeys(resource: CredentialResource): readonly string[] {
   return RESOURCE_CREDENTIAL_KEYS[resource];

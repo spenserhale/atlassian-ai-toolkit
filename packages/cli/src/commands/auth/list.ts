@@ -14,7 +14,8 @@ export const authListCommand = buildCommand({
     brief: "Show which credentials are in the keychain and where each active value comes from",
     fullDescription:
       "Lists every credential with its keychain state (set, missing, or unknown when the keychain is " +
-      "unavailable) and its active source (env, envfile:<path>, keychain, or missing). Values are " +
+      "unavailable) and its active source (env, envfile:<path>, keychain, or missing), plus the OAuth " +
+      "sign-in from `auth login` (unused while an API token from env or ./.env outranks it). Values are " +
       "never printed.",
   },
   parameters: {
@@ -42,7 +43,7 @@ export const authListCommand = buildCommand({
         return;
       }
       const width = Math.max(...result.credentials.map((row) => row.key.length));
-      const lines = [`store: ${result.store} (${result.keychain_status})`];
+      const lines = [`store: ${result.store} (${result.keychain_status})`, `auth_method: ${result.auth_method}`];
       if (result.keychain_error) lines.push(`keychain_error: ${result.keychain_error}`);
       for (const row of result.credentials) {
         lines.push(`${row.key.padEnd(width)}  keychain=${row.keychain}  source=${row.active_source}`);

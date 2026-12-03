@@ -1,6 +1,7 @@
 import {
   AtlassianConfigSchema,
   AtlassianErrorResponseSchema,
+  AtlassianSettingsSchema,
   DEFAULT_JIRA_STORY_POINTS_FIELD,
   JiraApproximateCountSchema,
   JiraCreateMetaFieldPageSchema,
@@ -32,6 +33,7 @@ import {
 import type {
   AtlassianConfig,
   AtlassianErrorResponse,
+  AtlassianSettings,
   ConfluenceAttachmentUploadInput,
   JiraCreateMetaIssueType,
   JiraEditMetaField,
@@ -99,6 +101,7 @@ import type {
   ConfluenceSpaceRef,
 } from "./types.js";
 import { guessContentType } from "./content-type.js";
+import { ATLASSIAN_API_GATEWAY, type AccessTokenProvider } from "./oauth.js";
 import type { AdfDocument } from "./adf.js";
 import { adfLossyIn, adfOutline, adfToMarkdown, findAdfSection, formatLossy } from "./adf-markdown.js";
 import type { ConfluenceLossyItem } from "./adf-markdown.js";
@@ -324,8 +327,43 @@ function isDoneIssue(issue: JiraIssue): boolean {
   return (category as { key?: unknown }).key === "done";
 }
 
+/**
+ * An OAuth sign-in: requests go through Atlassian's API gateway to the site with this cloud id, with a
+ * bearer token from `tokens`.
+ */
+export interface AtlassianOAuthAuth {
+  cloudId: string;
+  tokens: AccessTokenProvider;
+}
+
+type ClientSettings = Omit<Partial<AtlassianConfig>, "siteUrl" | "email" | "apiToken"> & { siteUrl: string };
+
+/**
+ * Basic auth with an email and API token, or an OAuth sign-in. `siteUrl` is still needed with OAuth,
+ * for the links the client builds (`/browse/KEY`, Confluence page links).
+ */
+export type AtlassianClientOptions = ClientSettings &
+  ({ email: string; apiToken: string; oauth?: undefined } | { oauth: AtlassianOAuthAuth; email?: string; apiToken?: string });
+
+/** Atlassian's answer when an OAuth token lacks a scope the endpoint needs. */
+function isScopeMismatch(text: string): boolean {
+  return /scope does not match/i.test(text);
+}
+
+/**
+ * The OAuth gateway's own 404, sent when it has nowhere to route `/ex/{product}/{cloudId}` (the site
+ * lacks the product). Its body names that route; a 404 from Jira or Confluence has their own body.
+ */
+function isGatewayRoutingMiss(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null) return false;
+  const route = (raw as { path?: unknown }).path;
+  return typeof route === "string" && route.startsWith("/ex/");
+}
+
 export class AtlassianClient {
-  private readonly config: AtlassianConfig;
+  private readonly config: AtlassianSettings;
+  private readonly basic: { email: string; apiToken: string } | undefined;
+  private readonly oauth: AtlassianOAuthAuth | undefined;
   /**
    * A create needs two metadata lookups before it writes anything, so a batch into one project pays
    * for them once. The entries expire because an MCP server holds one client for hours and a create
@@ -337,27 +375,45 @@ export class AtlassianClient {
   /** Credentials name one user for the client's whole life, so `me` costs one lookup. */
   private currentUser: Promise<JiraUser> | undefined;
 
-  constructor(config: Partial<AtlassianConfig> & { siteUrl: string; email: string; apiToken: string }) {
-    this.config = AtlassianConfigSchema.parse(config);
+  constructor(options: AtlassianClientOptions) {
+    if (options.oauth !== undefined) {
+      this.config = AtlassianSettingsSchema.parse(options);
+      this.oauth = { cloudId: options.oauth.cloudId, tokens: options.oauth.tokens };
+      this.basic = undefined;
+    } else {
+      const config = AtlassianConfigSchema.parse(options);
+      this.config = AtlassianSettingsSchema.parse(config);
+      this.basic = { email: config.email, apiToken: config.apiToken };
+      this.oauth = undefined;
+    }
   }
 
+  /** `/rest/...` goes to Jira and `/wiki/...` to Confluence; with OAuth both go through the API gateway. */
   private buildUrl(path: string, query?: Record<string, QueryValue>): string {
-    const url = new URL(path, this.config.siteUrl);
+    let url: URL;
+    if (this.oauth === undefined) {
+      url = new URL(path, this.config.siteUrl);
+    } else {
+      const product = path.startsWith("/wiki/") ? "confluence" : "jira";
+      url = new URL(`${ATLASSIAN_API_GATEWAY}/ex/${product}/${encodeURIComponent(this.oauth.cloudId)}${path}`);
+    }
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     return url.toString();
   }
 
-  private authHeader(): string {
-    return `Basic ${Buffer.from(`${this.config.email}:${this.config.apiToken}`).toString("base64")}`;
+  private async authHeader(forceRefresh: boolean): Promise<string> {
+    if (this.oauth !== undefined) return `Bearer ${await this.oauth.tokens.getAccessToken({ forceRefresh })}`;
+    const basic = this.basic as { email: string; apiToken: string };
+    return `Basic ${Buffer.from(`${basic.email}:${basic.apiToken}`).toString("base64")}`;
   }
 
-  private async request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  private async request<T>(method: string, path: string, opts: RequestOptions = {}, retried = false): Promise<T> {
     const isFormData = opts.body instanceof FormData;
     const headers: Record<string, string> = {
       Accept: "application/json",
-      Authorization: this.authHeader(),
+      Authorization: await this.authHeader(retried),
       // Atlassian rejects multipart uploads without this XSRF opt-out header. Content-Type is
       // left unset for them so fetch can add the multipart boundary itself.
       ...(isFormData ? { "X-Atlassian-Token": "no-check" } : {}),
@@ -371,7 +427,12 @@ export class AtlassianClient {
       body: isFormData ? opts.body : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
 
-    if (!res.ok) await this.throwForResponse(res);
+    // An OAuth access token can be revoked or expire early. Refresh once and retry, unless Atlassian
+    // said the token lacks a scope, which a new token from the same grant would not fix.
+    if (res.status === 401 && this.oauth !== undefined && !retried && !isScopeMismatch(await res.clone().text())) {
+      return this.request<T>(method, path, opts, true);
+    }
+    if (!res.ok) await this.throwForResponse(res, path);
     if (res.status === 204) return undefined as T;
 
     const text = await res.text();
@@ -379,13 +440,30 @@ export class AtlassianClient {
     return JSON.parse(text) as T;
   }
 
-  private async throwForResponse(res: Response): Promise<never> {
+  private async throwForResponse(res: Response, path: string): Promise<never> {
     const raw = await res.json().catch(() => null);
     const parsed = AtlassianErrorResponseSchema.safeParse(raw);
     const message = (parsed.success ? responseMessage(parsed.data) : undefined) ?? `HTTP ${res.status}`;
-    const code = parsed.success ? parsed.data.code ?? String(res.status) : "UNKNOWN";
+    const code = parsed.success ? String(parsed.data.code ?? res.status) : "UNKNOWN";
 
+    if (res.status === 401 && this.oauth !== undefined && isScopeMismatch(message)) {
+      throw new AtlassianAuthError(
+        `The OAuth sign-in lacks a scope this request needs (Atlassian: ${message})`,
+        401,
+        "oauth_scope_missing",
+        { path: path.split("?")[0] }
+      );
+    }
     if (res.status === 401 || res.status === 403) throw new AtlassianAuthError(message, res.status);
+    if (res.status === 404 && this.oauth !== undefined && isGatewayRoutingMiss(raw)) {
+      const product = path.startsWith("/wiki/") ? "Confluence" : "Jira";
+      throw new AtlassianAuthError(
+        `${product} is not available on ${this.config.siteUrl} through this OAuth sign-in; the site may not have ${product}`,
+        404,
+        "oauth_product_unavailable",
+        { product, path: path.split("?")[0] }
+      );
+    }
     if (res.status === 404) throw new AtlassianNotFoundError(message);
     if (res.status === 429) {
       const retryAfter = Number(res.headers.get("Retry-After")) || undefined;

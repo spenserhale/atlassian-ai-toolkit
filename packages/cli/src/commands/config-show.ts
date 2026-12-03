@@ -8,7 +8,7 @@ interface ConfigShowFlags {
 
 export const configShowCommand = buildCommand({
   docs: {
-    brief: "Show resolved credential sources and keychain status, with values redacted",
+    brief: "Show resolved credential sources, auth method, and keychain status, with values redacted",
   },
   parameters: {
     flags: {
@@ -24,12 +24,19 @@ export const configShowCommand = buildCommand({
       }
       const lines = [
         `configured: ${config.configured}`,
+        `auth_method: ${config.auth_method}`,
         `keychain.status: ${config.keychain.status}${config.keychain.error ? ` (${config.keychain.error})` : ""}`,
         `env_files: ${config.env_files.length > 0 ? config.env_files.join(", ") : "none"}`,
       ];
       for (const [key, state] of Object.entries(config.credentials)) {
         lines.push(`${key}: ${state} (source: ${config.credential_sources[key]})`);
       }
+      lines.push(`oauth.session: ${config.oauth.session}`);
+      if (config.oauth.site_url) lines.push(`oauth.site: ${config.oauth.site_url}`);
+      if (config.oauth.access_token_expires_at) lines.push(`oauth.access_token_expires_at: ${config.oauth.access_token_expires_at}`);
+      if (config.oauth.missing_scopes) lines.push(`oauth.missing_scopes: ${config.oauth.missing_scopes.join(" ")}`);
+      if (config.error) lines.push(`error: ${config.error}`);
+      if (config.hint) lines.push(`hint: ${config.hint}`);
       console.log(lines.join("\n"));
     });
   },

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `atlassian auth login` signs in through the browser with an OAuth 2.0 (3LO) app you register in Atlassian's developer console, and `atlassian auth logout` removes the sign-in. The sign-in lives in the OS keychain, refreshes itself, and is shared by the CLI and the MCP server. Requests then go through `api.atlassian.com`. The README's new "Sign In With OAuth" section covers registering the app, its scopes, team sharing, SSH (`--no-browser`), and revoking access.
+- The `oauth` credential resource (`ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET`) for `auth set`, `auth list`, and `auth delete`.
+- `config show` and the MCP tool `atlassian_config_status` report `auth_method`, and the sign-in's site, token expiry, and scopes the app is missing.
+- OAuth failures carry their own error codes with a next step: `oauth_session_expired`, `oauth_scope_missing`, `oauth_invalid_client`, `oauth_signed_out`, and others. On a site without Confluence (or Jira), calls fail with `oauth_product_unavailable`, and `auth login` warns about it up front (`missing_products`).
+- SDK: `AtlassianClient` takes `{ siteUrl, oauth: { cloudId, tokens } }` as well as an email and API token, and the OAuth helpers are exported (`buildAuthorizeUrl`, `exchangeAtlassianOAuthCode`, `AtlassianOAuthSessionManager`, and more).
+
+### Fixed
+
+- An error from Atlassian's API gateway, which sends a numeric `code`, now reports the gateway's message instead of `HTTP 401`.
+
 ## [0.14.1] - 2026-12-03
 
 ### Changed
